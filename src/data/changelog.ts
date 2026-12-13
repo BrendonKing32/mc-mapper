@@ -6,6 +6,15 @@ export type ChangelogEntry = { id: string; date: string; title: string; items: s
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-12-map-utilities',
+    date: '2026-12-12',
+    title: 'Map utilities',
+    items: [
+      'Toggle chunk borders and an adaptive grid, use the scale bar, or measure horizontal distances between map points.',
+      'View sampled biome and visible structure counts, and jump to validated X/Z coordinates.',
+    ],
+  },
+  {
     id: '2026-12-12-waypoint-routes',
     date: '2026-12-12',
     title: 'Waypoint routes',

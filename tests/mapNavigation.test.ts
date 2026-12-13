@@ -28,6 +28,7 @@ function createMap() {
     getContext: () => ({}),
     parentElement: { clientWidth: 400, clientHeight: 300 },
     style: {},
+    classList: { toggle() {}, remove() {} },
     addEventListener: () => {},
   } as unknown as HTMLCanvasElement;
   return new MapView(canvas);
