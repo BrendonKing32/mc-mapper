@@ -44,6 +44,12 @@
       <div id="pinsPanel" hidden>
         <p class="hint">Tap 📍 then the map, or right-click the map, to drop a pin.</p>
         <ul id="pins" class="list"></ul>
+        <p id="pinStatus" class="hint" role="status" aria-live="polite"></p>
+        <h4>Routes</h4>
+        <p class="hint">Create a route in the current dimension, then add pins in travel order.</p>
+        <div class="row"><button type="button" id="newRoute" class="alt">New route</button><button type="button" id="deleteRoute" class="alt">Delete route</button></div>
+        <label>Selected route <select id="routeSelect" aria-label="Selected route"></select></label>
+        <ul id="routePins" class="list"></ul>
       </div>
     </details>
     <details open><summary>Nether portal</summary>

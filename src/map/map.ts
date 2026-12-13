@@ -13,8 +13,7 @@ const MAX_STRUCT_SPAN = 24000; // blocks; beyond this structure queries are skip
 
 type Tile = { ids: Uint8Array; canvas?: HTMLCanvasElement; filterVer: number };
 type Found = { type: number; x: number; z: number };
-type MapPin = { id: string; name: string; x: number; z: number };
-const PIN_COLOR = '#ff5c8a';
+type MapPin = { id: string; name: string; x: number; z: number; color: string };
 const PIN_HEAD = 18; // screen px from the pin's tip (the marked block) up to the centre of its head
 
 export class MapView {
@@ -45,6 +44,7 @@ export class MapView {
   private visited = new Set<string>();
   private hideVisited = false;
   private pins: MapPin[] = [];
+  private route: MapPin[] = [];
   private selectedPin: string | null = null;
   private placing = false;
   onHover: (x: number, z: number, biome: string) => void = () => {};
@@ -108,6 +108,11 @@ export class MapView {
   setPins(pins: MapPin[]) {
     this.pins = pins;
     if (this.selectedPin && !pins.some((p) => p.id === this.selectedPin)) this.selectPin(null);
+    this.schedule();
+  }
+
+  setRoute(pins: MapPin[]) {
+    this.route = pins;
     this.schedule();
   }
 
@@ -285,6 +290,15 @@ export class MapView {
         ctx.lineWidth = 1.6; ctx.strokeStyle = '#06140d'; ctx.stroke();
       }
     }
+    if (this.route.length > 1) {
+      ctx.beginPath();
+      this.route.forEach((p, i) => {
+        const [x, z] = this.toScreen(p.x + 0.5, p.z + 0.5);
+        if (i === 0) ctx.moveTo(x, z); else ctx.lineTo(x, z);
+      });
+      ctx.lineWidth = 5; ctx.strokeStyle = '#000b'; ctx.stroke();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    }
     this.drawPins(ctx);
   }
 
@@ -303,7 +317,7 @@ export class MapView {
       ctx.moveTo(sx, sz);
       ctx.arc(sx, hz, r, Math.PI / 2 + a, Math.PI / 2 - a);
       ctx.closePath();
-      ctx.fillStyle = PIN_COLOR; ctx.fill();
+      ctx.fillStyle = p.color; ctx.fill();
       ctx.lineWidth = sel ? 2.5 : 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
       ctx.beginPath(); ctx.arc(sx, hz, r * 0.38, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
       ctx.lineWidth = 3; ctx.strokeStyle = '#000c';

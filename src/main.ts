@@ -1,7 +1,7 @@
 import './style.css';
 import { createChangelogSeen } from './changelog';
 import { CHANGELOG } from './data/changelog';
-import { StorageError, createSeedStore, structureKey, type Pin, type SavedSeed } from './storage';
+import { PIN_COLORS, StorageError, createSeedStore, structureKey, type Pin, type PinColor, type SavedSeed } from './storage';
 import { BIOMES } from './data/biomes';
 import { isStructureAvailable, STRUCTURES } from './data/structures';
 import { currentVersionLabel, LATEST_GENERATOR, versionsFor, type Edition } from './data/versions';
@@ -218,6 +218,9 @@ importIn.onchange = async () => {
 const pinBtn = $<HTMLButtonElement>('pinBtn');
 const pinTip = $('pinTip');
 const pinsEl = $('pins');
+const routeSelect = $<HTMLSelectElement>('routeSelect');
+let routeOwner: string | null = null;
+let selectedRoute: string | null = null;
 let pinMode = false;
 let selectedPin: string | null = null;
 let pinTipTimer = 0;
@@ -271,22 +274,96 @@ function renderPins(s: SavedSeed | null) {
   $('pinsHint').hidden = !!s;
   $('pinsPanel').hidden = !s;
   pinsEl.innerHTML = '';
-  if (!s) return;
+  if (routeOwner !== s?.id) { routeOwner = s?.id ?? null; selectedRoute = null; }
+  if (!s) { map.setRoute([]); return; }
+  if (!s.routes.some((r) => r.id === selectedRoute)) selectedRoute = s.routes[0]?.id ?? null;
+  const route = s.routes.find((r) => r.id === selectedRoute);
+  routeSelect.replaceChildren();
+  if (!s.routes.length) routeSelect.add(new Option('No routes yet', ''));
+  for (const r of s.routes) routeSelect.add(new Option(`${r.name} · ${DIM_LABEL[r.dimension]}`, r.id));
+  routeSelect.value = selectedRoute ?? '';
+  $<HTMLButtonElement>('deleteRoute').disabled = !route;
+  const byId = new Map(s.pins.map((p) => [p.id, p]));
+  const routePins = route?.pinIds.map((id) => byId.get(id)).filter((p): p is Pin => !!p) ?? [];
+  map.setRoute(route?.dimension === shownDim ? routePins : []);
+  const routeList = $('routePins');
+  routeList.replaceChildren();
+  if (route && !routePins.length) routeList.innerHTML = '<li class="empty">Add pins from the list above</li>';
+  routePins.forEach((p, index) => {
+    const li = document.createElement('li');
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const name = document.createElement('b');
+    name.textContent = `${index + 1}. ${p.name}`;
+    meta.append(name);
+    li.append(meta);
+    for (const [label, title, action] of [
+      ['↑', 'Move up', () => { const ids = [...route!.pinIds]; [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; seeds.setRoutePins(s.id, route!.id, ids); }],
+      ['↓', 'Move down', () => { const ids = [...route!.pinIds]; [ids[index], ids[index + 1]] = [ids[index + 1], ids[index]]; seeds.setRoutePins(s.id, route!.id, ids); }],
+      ['✕', 'Remove from route', () => seeds.setRoutePins(s.id, route!.id, route!.pinIds.filter((id) => id !== p.id))],
+    ] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.textContent = label; btn.title = `${title}: ${p.name}`; btn.setAttribute('aria-label', btn.title);
+      btn.disabled = (label === '↑' && index === 0) || (label === '↓' && index === routePins.length - 1);
+      btn.onclick = () => attempt(action);
+      li.append(btn);
+    }
+    routeList.append(li);
+  });
   if (!s.pins.length) pinsEl.innerHTML = '<li class="empty">No pins yet</li>';
   // pins in the dimension on the map first
   const pins = [...s.pins].sort((a, b) => Number(b.dimension === shownDim) - Number(a.dimension === shownDim));
   for (const p of pins) {
     const li = document.createElement('li');
-    li.innerHTML = `<div class="meta"><b></b><small></small></div><button title="Rename">✎</button><button title="Remove">✕</button>`;
-    li.querySelector('b')!.textContent = `📍 ${p.name}`;
+    li.innerHTML = `<div class="meta"><b></b><small></small></div>`;
+    li.querySelector('b')!.textContent = p.name;
     li.querySelector('small')!.textContent = `X ${p.x}, Z ${p.z}${p.dimension === shownDim ? '' : ` · ${DIM_LABEL[p.dimension]}`}`;
     li.onclick = () => goToPin(p);
-    const [ren, del] = li.querySelectorAll('button');
-    ren.onclick = (e) => { e.stopPropagation(); renamePin(s, p); };
-    del.onclick = (e) => { e.stopPropagation(); removePin(s, p); };
+    const color = document.createElement('select');
+    color.className = 'pinColor'; color.setAttribute('aria-label', `Color for ${p.name}`); color.title = `Color for ${p.name}`;
+    const colorNames = ['Pink', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple'];
+    PIN_COLORS.forEach((value, i) => color.add(new Option(colorNames[i], value)));
+    color.value = p.color; color.style.backgroundColor = p.color;
+    color.onclick = (e) => e.stopPropagation();
+    color.onchange = () => attempt(() => seeds.setPinColor(s.id, p.id, color.value as PinColor));
+    li.append(color);
+    const addButton = (text: string, title: string, fn: () => void) => {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.textContent = text; btn.title = `${title}: ${p.name}`; btn.setAttribute('aria-label', btn.title);
+      btn.onclick = (e) => { e.stopPropagation(); fn(); };
+      li.append(btn);
+      return btn;
+    };
+    const add = addButton('+', 'Add to selected route', () => {
+      if (route) attempt(() => seeds.setRoutePins(s.id, route.id, [...route.pinIds, p.id]));
+    });
+    add.disabled = !route || route.dimension !== p.dimension || route.pinIds.includes(p.id);
+    addButton('Copy', 'Copy coordinates', async () => {
+      try {
+        await navigator.clipboard.writeText(`${p.x} ${p.z}`);
+        $('pinStatus').textContent = `Coordinates copied for ${p.name}.`;
+      } catch {
+        $('pinStatus').textContent = `Copy failed. Coordinates: X ${p.x}, Z ${p.z}.`;
+      }
+    }).className = 'routeAction';
+    addButton('✎', 'Rename', () => renamePin(s, p));
+    addButton('✕', 'Remove', () => removePin(s, p));
     pinsEl.append(li);
   }
 }
+routeSelect.onchange = () => { selectedRoute = routeSelect.value || null; renderPins(activeSeed()); };
+$('newRoute').onclick = () => {
+  const s = activeSeed();
+  if (!s || !shownDim) return;
+  const name = prompt(`Name this ${DIM_LABEL[shownDim]} route`, 'Route');
+  if (name === null) return;
+  attempt(() => { selectedRoute = seeds.addRoute(s.id, name, shownDim!).id; });
+};
+$('deleteRoute').onclick = () => {
+  const s = activeSeed(), route = s?.routes.find((r) => r.id === selectedRoute);
+  if (s && route && confirm(`Delete route "${route.name}"? Pins will be kept.`))
+    attempt(() => seeds.removeRoute(s.id, route.id));
+};
 
 // --- nether portal calculator ---
 const owX = $<HTMLInputElement>('owX'), owZ = $<HTMLInputElement>('owZ');
