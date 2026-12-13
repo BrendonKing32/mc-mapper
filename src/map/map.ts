@@ -76,6 +76,7 @@ export class MapView {
 
   setWorld(mc: number, lo: number, hi: number, large = false, dim = 0, at: { x: number; z: number } | null = null, bedrock = false, view: View | null = null) {
     this.gen++;
+    clearTimeout(this.structTimer);
     this.startAt = view ? null : at;
     this.startView = view;
     this.tiles.clear();
@@ -106,7 +107,7 @@ export class MapView {
 
   setStructures(types: Set<number>) {
     this.enabled = types;
-    this.structKey = '';
+    this.found = [];
     this.queueStructures();
     this.schedule();
   }
@@ -405,15 +406,21 @@ export class MapView {
   private queueStructures() {
     clearTimeout(this.structTimer);
     this.structKey = '';
-    this.found = [];
-    this.structureState = this.ready ? 'loading' : 'unavailable';
+    const [x0, z0] = this.toWorld(0, 0);
+    const [x1, z1] = this.toWorld(this.cssW, this.cssH);
+    if (!this.ready || !this.enabled.size || x1 - x0 > MAX_STRUCT_SPAN || z1 - z0 > MAX_STRUCT_SPAN) {
+      this.found = [];
+      this.structureState = !this.ready || this.enabled.size ? 'unavailable' : 'ready';
+      this.onStatus(!this.ready ? this.pendingStatus() : this.enabled.size ? 'Zoom in to see structures' : '');
+      this.schedule();
+      return;
+    }
+    this.structureState = 'loading';
     this.schedule();
     this.structTimer = window.setTimeout(() => {
       const types = [...this.enabled];
       const [x0, z0] = this.toWorld(0, 0);
       const [x1, z1] = this.toWorld(this.cssW, this.cssH);
-      if (!types.length || !this.ready) { this.structureState = this.ready ? 'ready' : 'unavailable'; this.onStatus(this.ready ? '' : this.pendingStatus()); return this.schedule(); }
-      if (x1 - x0 > MAX_STRUCT_SPAN || z1 - z0 > MAX_STRUCT_SPAN) { this.structureState = 'unavailable'; this.onStatus('Zoom in to see structures'); return this.schedule(); }
       this.onStatus('');
       const pad = (x1 - x0) * 0.25;
       const r = [x0 - pad, z0 - pad, x1 + pad, z1 + pad].map(Math.floor);
