@@ -16,6 +16,33 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
   },
   {
+    id: '2026-12-12-bedrock-confidence',
+    date: '2026-12-12',
+    title: 'Structure confidence and edition comparison',
+    items: [
+      'Structure filters and marker details explain the evidence and limitations behind each prediction.',
+      'Compare Java and Bedrock structure coordinates side by side around the map center, with separately selected versions.',
+    ],
+  },
+  {
+    id: '2026-12-12-map-utilities',
+    date: '2026-12-12',
+    title: 'Map utilities',
+    items: [
+      'Toggle chunk borders and an adaptive grid, use the scale bar, or measure horizontal distances between map points.',
+      'View sampled biome and visible structure counts, and jump to validated X/Z coordinates.',
+    ],
+  },
+  {
+    id: '2026-12-12-waypoint-routes',
+    date: '2026-12-12',
+    title: 'Waypoint routes',
+    items: [
+      'Color your pins and copy their coordinates from the sidebar.',
+      'Create routes from pins in the same dimension, reorder stops, and see the selected route on the map. Routes are saved and included in exports.',
+    ],
+  },
+  {
     id: '2026-12-12-dimension-views',
     date: '2026-12-12',
     title: 'Dimension navigation',
