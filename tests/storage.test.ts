@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { KEY, LEGACY_KEY, MAX_NOTES, MAX_PIN_NAME, PIN_COLORS, StorageError, createSeedStore, structureKey } from '../src/storage';
+import { KEY, LEGACY_KEY, MAX_NOTES, MAX_PIN_NAME, MAX_TAGS, MAX_TAG_LENGTH, PIN_COLORS, StorageError, createSeedStore, structureKey } from '../src/storage';
 
 class MemoryStorage implements Storage {
   map = new Map<string, string>();
@@ -18,6 +18,33 @@ let mem: MemoryStorage;
 beforeEach(() => { mem = new MemoryStorage(); });
 
 describe('seed store', () => {
+  it('stores personal tags and ratings and includes them in shared exports', () => {
+    const src = createSeedStore(mem);
+    const a = src.add(seed);
+    expect(a).toMatchObject({ tags: [], rating: null });
+    src.setTags(a.id, ['  Village ', 'village', '', 'Ocean']);
+    src.setRating(a.id, 4);
+    const dst = createSeedStore(new MemoryStorage());
+    expect(dst.importJson(src.exportJson())).toBe(1);
+    expect(dst.list()[0]).toMatchObject({ tags: ['Village', 'Ocean'], rating: 4 });
+    dst.setRating(a.id, null);
+    dst.setTags(a.id, []);
+    expect(dst.list()[0]).toMatchObject({ tags: [], rating: null });
+    expect(dst.importJson(src.exportJson())).toBe(0);
+    expect(dst.list()[0]).toMatchObject({ tags: [], rating: null });
+  });
+
+  it('rejects invalid tag and rating edits and normalizes untrusted imported values', () => {
+    const store = createSeedStore(mem);
+    const a = store.add(seed);
+    expect(() => store.setTags(a.id, ['x'.repeat(MAX_TAG_LENGTH + 1)])).toThrow(StorageError);
+    expect(() => store.setTags(a.id, Array.from({ length: MAX_TAGS + 1 }, (_, i) => `tag${i}`))).toThrow(StorageError);
+    expect(() => store.setRating(a.id, 0)).toThrow(StorageError);
+    expect(() => store.setRating(a.id, 2.5)).toThrow(StorageError);
+    expect(store.list()[0]).toMatchObject({ tags: [], rating: null });
+    store.importJson(JSON.stringify([{ id: 'foreign', seed: '2', version: '1.20', tags: ['  Base ', 'base', null, 'x'.repeat(50)], rating: 9 }]));
+    expect(store.list().find((s) => s.id === 'foreign')).toMatchObject({ tags: ['Base', 'x'.repeat(MAX_TAG_LENGTH)], rating: null });
+  });
   it('maps old "(approx.)" Bedrock version labels to the current ones', () => {
     const store = createSeedStore(mem);
     const a = store.add({ ...seed, edition: 'bedrock', version: '1.20 (approx.)' });
@@ -108,14 +135,22 @@ describe('seed store', () => {
     const route = src.addRoute(a.id, 'Trip', 'overworld');
     src.setPinColor(a.id, first.id, PIN_COLORS[3]);
     src.setRoutePins(a.id, route.id, [second.id, first.id]);
+    src.setTags(a.id, ['Travel']);
+    src.setRating(a.id, 5);
     expect(() => src.setRoutePins(a.id, route.id, [first.id, first.id])).toThrow(StorageError);
     expect(() => src.setRoutePins(a.id, route.id, [other.id])).toThrow(StorageError);
     const dst = createSeedStore(new MemoryStorage());
     dst.importJson(src.exportJson());
     expect(dst.list()[0].pins[0].color).toBe(PIN_COLORS[3]);
     expect(dst.list()[0].routes[0]).toMatchObject({ name: 'Trip', dimension: 'overworld', pinIds: [second.id, first.id] });
+    expect(dst.list()[0]).toMatchObject({ tags: ['Travel'], rating: 5 });
+    dst.setRating(a.id, 4);
+    dst.setTags(a.id, ['Explored']);
+    expect(dst.list()[0].routes[0].pinIds).toEqual([second.id, first.id]);
+    expect(dst.list()[0].pins[0].color).toBe(PIN_COLORS[3]);
     dst.removePin(a.id, second.id);
     expect(dst.list()[0].routes[0].pinIds).toEqual([first.id]);
+    expect(dst.list()[0]).toMatchObject({ tags: ['Explored'], rating: 4 });
     dst.removeRoute(a.id, route.id);
     expect(dst.list()[0].pins).toHaveLength(2);
   });
