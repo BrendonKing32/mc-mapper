@@ -330,6 +330,45 @@ describe('sync transport', () => {
     expect(JSON.parse(memory.getItem('mc-mapper:sync-base:123')!).pending).toBeNull();
   });
 
+  for (const [legacyVersion, currentVersion] of [
+    ['1.21 (Winter Drop)', '1.21.4'],
+    ['1.20 (approx.)', '1.20'],
+  ]) {
+    it.each(['local', 'cloud', 'journal'])('syncs legacy %s snapshots with version ' + legacyVersion, async (source) => {
+      const memory = new MemoryStorage(), store = createSeedStore(memory);
+      const legacy = { ...seed('a'), version: legacyVersion };
+      let remote = source === 'local' ? [] : [legacy];
+      let revision = 1;
+      if (source !== 'cloud') memory.setItem(KEY, JSON.stringify([legacy]));
+      if (source === 'journal') memory.setItem('mc-mapper:sync-base:123', JSON.stringify({
+        base: [legacy], pending: { revision: 0, local: [legacy], remote: [legacy], target: [legacy], acknowledged: true },
+      }));
+      vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          remote = JSON.parse(String(init.body)).seeds;
+          revision++;
+        }
+        return json({ revision, seeds: remote });
+      }));
+      const resolve = vi.fn(chooseLocal);
+      await syncSeeds(user, store, memory, resolve);
+      expect(store.list()).toEqual([{ ...legacy, version: currentVersion }]);
+      expect(resolve).not.toHaveBeenCalled();
+      expect(JSON.parse(memory.getItem('mc-mapper:sync-base:123')!).pending).toBeNull();
+    });
+  }
+
+  it('rejects a version that would be truncated even if its prefix is valid', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    const raw = JSON.stringify([{ ...seed('a'), version: '1.20'.padEnd(41, 'x') }]);
+    memory.setItem(KEY, raw);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('unsupported or damaged');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(memory.getItem(KEY)).toBe(raw);
+  });
+
   it('stops on malformed local data and stale cloud revisions without replacing local data', async () => {
     const memory = new MemoryStorage(), store = createSeedStore(memory);
     const fetchMock = vi.fn();

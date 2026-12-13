@@ -66,6 +66,9 @@ export function canonicalJson(value: unknown): string {
 export function matchesSeedFields(item: object, seed: SavedSeed): boolean {
   return Object.entries(item).every(([key, value]) => {
     if (!(key in seed)) return false;
+    if (key === 'version') {
+      return typeof value === 'string' && value.length <= 40 && currentVersionLabel(value) === seed.version;
+    }
     if (key !== 'pins') return canonicalJson(value) === canonicalJson(seed[key as keyof SavedSeed]);
     return Array.isArray(value) && value.length === seed.pins.length && value.every((pin, index) => {
       if (!pin || typeof pin !== 'object' || Array.isArray(pin)) return false;
