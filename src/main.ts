@@ -14,6 +14,39 @@ import { distance, parseMapCoordinate } from './map/utilities';
 import { parseCoord, toNether, toOverworld } from './portal';
 import { parseSeed, seedParts } from './seed';
 
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  const status = document.getElementById('offlineStatus')!;
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((registration) => {
+    const report = () => {
+      if (registration.waiting && navigator.serviceWorker.controller) {
+        status.textContent = 'An update is ready. Close all MC Mapper tabs to apply it.';
+      } else if (registration.active) {
+        status.textContent = 'Available offline.';
+      }
+    };
+    const watch = (worker: ServiceWorker) => {
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'redundant' && !registration.waiting) {
+          status.textContent = registration.active
+            ? 'Offline update failed; the current version is still available.'
+            : 'Offline setup failed; an internet connection may be required.';
+          console.error('Service worker installation failed.');
+        } else {
+          report();
+        }
+      });
+    };
+    if (registration.installing) watch(registration.installing);
+    registration.addEventListener('updatefound', () => {
+      if (registration.installing) watch(registration.installing);
+    });
+    report();
+  }).catch((error: unknown) => {
+    status.textContent = 'Offline setup failed; an internet connection may be required.';
+    console.error('Service worker registration failed:', error);
+  });
+}
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const map = new MapView($('map') as HTMLCanvasElement);
 

@@ -3,6 +3,7 @@
 Minecraft seed mapper for Cloudflare Workers (static assets). Enter a seed, get a pannable/zoomable Overworld biome map with structure markers, biome and structure filters, and saved seeds stored in your browser.
 
 - **Generation** runs in the browser: [cubiomes](https://github.com/Cubitect/cubiomes) (MIT, vendored in `vendor/cubiomes`) compiled to WASM (`public/wasm/cubiomes.wasm`, committed) and run in two Web Workers (tiles / structures).
+- **Offline and installable**: on HTTPS (or localhost), wait for "Available offline" after the first online visit. The app, generator workers, and WASM then work without a connection, and supported browsers can install it from their menu. Storage eviction or clearing site data requires another online visit. Updates download in the background and apply after all MC Mapper tabs are closed; saved seeds remain in browser storage.
 - **Saved seeds** live in the browser's `localStorage` (`src/storage.ts`). There is no server, so nobody else can see or change them, but they don't sync between browsers or devices. Use **Export** to download them as JSON and **Import** to load that file elsewhere. If the browser refuses to save (storage full, disabled, private mode), the sidebar shows the reason.
 - **Seed browser**: search names, seed values and tags; add comma-separated tags and an optional personal rating (1–5); sort by name or rating; and select seeds to compare their saved details side by side. Tags and ratings are included in exported collections, along with notes, visits and pins, so share files only when comfortable sharing those details. Import merges exports by record ID and leaves existing records unchanged.
 - **Notes and visited structures** belong to a saved seed: once the seed on the map is saved, the sidebar's **Notes** box saves as you type, and clicking a structure lets you **Mark visited** (shown with a green check; **Hide visited** removes them from the map). They are included in Export/Import.
@@ -23,6 +24,7 @@ npm run dev             # dev server
 npm test
 npm run build && npm run preview
 ```
+Offline caching is enabled in the production build, not the Vite development server.
 
 ## Deploy
 ```

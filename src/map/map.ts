@@ -4,6 +4,7 @@ import { structureKey } from '../storage';
 import { TileCache } from './tileCache';
 import { pinch, zoomAt, type View } from './view';
 import { niceInterval, sampleViewport, type Point } from './utilities';
+import { loadGeneratorWasm } from '../worker/wasm';
 
 const TILE = 128;
 const SCALES = [1, 4, 16, 64, 256];
@@ -22,6 +23,8 @@ export class MapView {
   // Separate workers so slow structure searches never stall tile generation (and vice versa).
   private worker = new Worker(new URL('../worker/gen.worker.ts', import.meta.url), { type: 'module' });
   private structWorker = new Worker(new URL('../worker/gen.worker.ts', import.meta.url), { type: 'module' });
+  private wasmBytes: Promise<ArrayBuffer> | null = null;
+  private workersStarted = false;
   private tiles = new TileCache<Tile>(TILE_BUDGET, (t) => {
     if (t.canvas) t.canvas.width = t.canvas.height = 0; // release the backing store promptly
   });
@@ -39,6 +42,7 @@ export class MapView {
   private spawn: { x: number; z: number } | null = null;
   private pendingSpawn = false;
   private ready = false; // true once the generator has initialized (spawn itself may be null, e.g. in the Nether)
+  private generationError: string | null = null;
   private raf = 0;
   private selected: Found | null = null;
   private visited = new Set<string>();
@@ -90,13 +94,28 @@ export class MapView {
     this.onMeasure([], false);
     this.spawn = null;
     this.ready = false;
+    this.generationError = null;
     this.selected = null;
     this.onSelect(null);
     this.selectPin(null);
-    this.worker.postMessage({ op: 'init', gen: this.gen, mc, lo, hi, large, dim, bedrock });
-    this.structWorker.postMessage({ op: 'init', gen: this.gen, mc, lo, hi, large, dim, bedrock, quiet: true });
     this.onStatus('Generating…');
     this.schedule();
+    const gen = this.gen;
+    this.wasmBytes ??= loadGeneratorWasm();
+    const bytes = this.wasmBytes;
+    void bytes.then((wasm) => {
+      if (gen !== this.gen) return;
+      const init = { op: 'init', gen, mc, lo, hi, large, dim, bedrock, wasm: this.workersStarted ? undefined : wasm };
+      this.worker.postMessage(init);
+      this.structWorker.postMessage({ ...init, quiet: true });
+      this.workersStarted = true;
+    }).catch((error: unknown) => {
+      if (this.wasmBytes === bytes) this.wasmBytes = null;
+      if (gen === this.gen) {
+        this.generationError = `Generation failed: ${String(error)}`;
+        this.onStatus(this.generationError);
+      }
+    });
   }
 
   setBiomeFilter(ids: Set<number>) {
@@ -186,7 +205,8 @@ export class MapView {
     if (m.gen !== this.gen) return;
     if (m.op === 'error') {
       console.error('worker:', m.message);
-      this.onStatus('Generation failed: ' + m.message);
+      this.generationError = 'Generation failed: ' + m.message;
+      this.onStatus(this.generationError);
       this.structureState = 'unavailable';
       this.schedule();
     } else if (m.op === 'ready') {
@@ -285,9 +305,11 @@ export class MapView {
     // request nearest tiles first
     const ccx = (tx0 + tx1) / 2, ccz = (tz0 + tz1) / 2;
     wanted.sort((a, b) => Math.hypot(a.tx - ccx, a.tz - ccz) - Math.hypot(b.tx - ccx, b.tz - ccz));
-    for (const w of wanted.slice(0, Math.max(0, MAX_INFLIGHT - this.pending.size))) {
-      this.pending.add(w.key);
-      this.worker.postMessage({ op: 'tile', gen: this.gen, key: w.key, x: w.tx * TILE, z: w.tz * TILE, size: TILE, scale });
+    if (this.ready) {
+      for (const w of wanted.slice(0, Math.max(0, MAX_INFLIGHT - this.pending.size))) {
+        this.pending.add(w.key);
+        this.worker.postMessage({ op: 'tile', gen: this.gen, key: w.key, x: w.tx * TILE, z: w.tz * TILE, size: TILE, scale });
+      }
     }
     this.drawOverlays(ctx);
     const blocks = niceInterval(100 / this.zoom);
@@ -440,7 +462,7 @@ export class MapView {
       this.structWorker.postMessage({ op: 'structures', gen: this.gen, key: this.structKey, types, x0: r[0], z0: r[1], x1: r[2], z1: r[3] });
     }, 150);
   }
-  private pendingStatus() { return 'Generating…'; }
+  private pendingStatus() { return this.generationError ?? 'Generating…'; }
 
   /** Zoom around the viewport centre (for the +/− buttons). */
   zoomBy(factor: number) { this.setView(zoomAt(this.view, { x: this.cssW / 2, y: this.cssH / 2 }, factor, this.cssW, this.cssH)); }

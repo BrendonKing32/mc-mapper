@@ -1,4 +1,5 @@
 import type { Edition } from '../data/versions';
+import { loadGeneratorWasm } from '../worker/wasm';
 
 export type ComparisonQuery = {
   mc: number; lo: number; hi: number; large: boolean; dim: number;
@@ -19,25 +20,37 @@ export function compareStructures(query: ComparisonQuery) {
   const worker = new Worker(new URL('../worker/gen.worker.ts', import.meta.url), { type: 'module' });
   let cancel = () => {};
   const result = new Promise<{ points: number[]; truncated: boolean }>((resolve, reject) => {
-    cancel = () => { worker.terminate(); reject(new Error('Comparison cancelled.')); };
-    worker.onerror = (event) => {
+    let finished = false;
+    const fail = (error: Error) => {
+      if (finished) return;
+      finished = true;
       worker.terminate();
-      reject(new Error(event.message || 'Comparison worker failed.'));
+      reject(error);
+    };
+    cancel = () => fail(new Error('Comparison cancelled.'));
+    worker.onerror = (event) => {
+      fail(new Error(event.message || 'Comparison worker failed.'));
     };
     worker.onmessage = (event) => {
+      if (finished) return;
       const m = event.data;
       if (m.op === 'error') {
-        worker.terminate();
-        reject(new Error(m.message));
+        fail(new Error(m.message));
       } else if (m.op === 'structures') {
-        worker.terminate();
-        if (m.unavailable?.includes(query.type)) reject(new Error('Structure is unavailable in this generator.'));
-        else resolve({ points: m.result[query.type], truncated: m.truncated?.includes(query.type) ?? false });
+        if (m.unavailable?.includes(query.type)) fail(new Error('Structure is unavailable in this generator.'));
+        else {
+          finished = true;
+          worker.terminate();
+          resolve({ points: m.result[query.type], truncated: m.truncated?.includes(query.type) ?? false });
+        }
       }
     };
-    worker.postMessage({ op: 'init', gen: 1, mc: query.mc, lo: query.lo, hi: query.hi,
-      large: query.large, dim: query.dim, bedrock: query.edition === 'bedrock', quiet: true });
-    worker.postMessage({ op: 'structures', gen: 1, key: 'compare', types: [query.type], ...bounds });
+    void loadGeneratorWasm().then((wasm) => {
+      if (finished) return;
+      worker.postMessage({ op: 'init', gen: 1, mc: query.mc, lo: query.lo, hi: query.hi,
+        large: query.large, dim: query.dim, bedrock: query.edition === 'bedrock', quiet: true, wasm });
+      worker.postMessage({ op: 'structures', gen: 1, key: 'compare', types: [query.type], ...bounds });
+    }).catch((error: unknown) => fail(error instanceof Error ? error : new Error(String(error))));
   });
   return { result, cancel };
 }
