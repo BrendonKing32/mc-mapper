@@ -26,6 +26,7 @@ npm test
 npm run build && npm run preview
 ```
 Offline caching is enabled in the production build, not the Vite development server.
+For the local Worker/D1 and offline browser regression, run `npm run build && npm run test:browser` with Node.js 22+ and Chrome or Chromium installed. Set `CHROME_PATH` if the browser is not in a standard location.
 
 ## Deploy
 ```

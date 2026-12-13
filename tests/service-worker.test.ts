@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 const origin = 'https://example.test/';
 const cacheName = `mc-mapper:${origin}:version`;
 const assets = [
-  { path: 'index.html', integrity: 'sha256-index' },
+  { path: './', integrity: 'sha256-index' },
   { path: 'wasm/cubiomes.wasm', integrity: 'sha256-wasm' },
 ];
 
@@ -36,7 +36,7 @@ describe('offline service worker', () => {
     await task;
     const requests: Request[] = cache.addAll.mock.calls[0][0];
     expect(requests.map((r) => [r.url, r.integrity, r.cache])).toEqual(
-      assets.map((asset) => [origin + asset.path, asset.integrity, 'reload']),
+      assets.map((asset) => [new URL(asset.path, origin).href, asset.integrity, 'reload']),
     );
     handlers.activate({ waitUntil: (p: Promise<void>) => { task = p; } });
     await task;
@@ -60,13 +60,16 @@ describe('offline service worker', () => {
     const respondWith = vi.fn((p: Promise<unknown>) => { response = p; });
     handlers.fetch({ request: { method: 'GET', mode: 'navigate', url: `${origin}?seed=42` }, respondWith });
     expect(await response).toBe('cached');
-    expect(cache.match).toHaveBeenLastCalledWith(`${origin}index.html`);
+    expect(cache.match).toHaveBeenLastCalledWith(origin);
+    handlers.fetch({ request: { method: 'GET', mode: 'navigate', url: `${origin}index.html` }, respondWith });
+    expect(await response).toBe('cached');
+    expect(cache.match).toHaveBeenLastCalledWith(origin);
     handlers.fetch({ request: { method: 'GET', mode: 'cors', url: `${origin}wasm/cubiomes.wasm` }, respondWith });
     expect(await response).toBe('cached');
     expect(cache.match).toHaveBeenLastCalledWith(`${origin}wasm/cubiomes.wasm`);
     handlers.fetch({ request: { method: 'GET', mode: 'cors', url: `${origin}other` }, respondWith });
     handlers.fetch({ request: { method: 'GET', mode: 'cors', url: 'https://other.test/' }, respondWith });
-    expect(respondWith).toHaveBeenCalledTimes(2);
+    expect(respondWith).toHaveBeenCalledTimes(3);
     expect(fetch).not.toHaveBeenCalled();
   });
 
