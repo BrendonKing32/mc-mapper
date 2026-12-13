@@ -7,6 +7,7 @@ import { BIOMES } from './data/biomes';
 import { isStructureAvailable, STRUCTURES } from './data/structures';
 import { currentVersionLabel, LATEST_GENERATOR, versionsFor, type Edition } from './data/versions';
 import { MapView } from './map/map';
+import { DimensionViews } from './map/dimensionViews';
 import { readSharedMapState, writeSharedMapState } from './map/share';
 import { parseCoord, toNether, toOverworld } from './portal';
 import { parseSeed, seedParts } from './seed';
@@ -54,6 +55,7 @@ fillVersions();
 
 /** Dimension of the world on the map (the select can be changed without regenerating). */
 let shownDim: DimName | null = null;
+const dimensionViews = new DimensionViews();
 function generate(at: { x: number; z: number } | null = null, sharedView?: { cx: number; cz: number; zoom: number }) {
   const edition = edIn.value as Edition;
   if (edition === 'bedrock' && !bedrockAckIn.checked) {
@@ -65,11 +67,14 @@ function generate(at: { x: number; z: number } | null = null, sharedView?: { cx:
   const mc = versionsFor(edition).find((v) => v.label === verIn.value)!.mc;
   const { lo, hi } = seedParts(parseSeed(seedIn.value));
   saveNotes();
+  if (generated && shownDim) dimensionViews.remember(shownDim, map.getRememberableView());
   generated = { seed: seedIn.value.trim(), edition, version: verIn.value, large: largeIn.checked };
+  dimensionViews.changeWorld(JSON.stringify(generated));
   $('accuracy').hidden = edition !== 'bedrock';
   document.body.dataset.edition = edition;
   shownDim = dimName(dimIn.value);
-  map.setWorld(mc, lo, hi, largeIn.checked, DIM_OF[shownDim], at, edition === 'bedrock', sharedView ?? null);
+  const view = dimensionViews.target(shownDim, at, sharedView);
+  map.setWorld(mc, lo, hi, largeIn.checked, DIM_OF[shownDim], null, edition === 'bedrock', view);
   updateStructureFilters(mc);
   updateShareUrl();
   refreshActive();
@@ -327,12 +332,12 @@ function removePin(s: SavedSeed, p: Pin) {
 }
 /** Shows a pin, switching the map to its dimension first if needed. */
 function goToPin(p: Pin) {
-  setSideOpen(false);
   if (shownDim !== p.dimension) {
     dimIn.value = p.dimension;
     updateDimStyling();
-    generate({ x: p.x, z: p.z });
+    if (!generate({ x: p.x, z: p.z })) return;
   } else map.goTo(p.x, p.z);
+  setSideOpen(false);
   map.selectPin(p.id);
 }
 function renderPins(s: SavedSeed | null) {
