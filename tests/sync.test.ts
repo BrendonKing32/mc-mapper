@@ -108,18 +108,166 @@ describe('sync transport', () => {
     expect(remote).toEqual([]);
   });
 
-  it('does not assume an uncertain upload succeeded if another cloud revision intervened', async () => {
+  it.each(['local', 'cloud'] as const)('recovers an uncertain upload after a cloud edit, keeping %s', async (choice) => {
     const memory = new MemoryStorage(), store = createSeedStore(memory);
     memory.setItem(KEY, JSON.stringify([seed('a')]));
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(json({ revision: 1, seeds: [] }))
-      .mockRejectedValueOnce(new TypeError('connection lost'))
-      .mockResolvedValueOnce(json({ revision: 3, seeds: [seed('b')] }));
-    vi.stubGlobal('fetch', fetchMock);
+    let remote = [seed('b')], revision = 1, first = true;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json({ revision, seeds: remote });
+      const body = JSON.parse(String(init.body));
+      expect(body.revision).toBe(revision);
+      remote = body.seeds;
+      revision++;
+      if (first) {
+        first = false;
+        store.remove('a');
+        remote = [seed('a', 'cloud edit'), seed('b'), seed('c')];
+        revision++;
+        throw new TypeError('connection lost');
+      }
+      return json({ revision, seeds: remote });
+    }));
     await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('connection lost');
-    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('could not be confirmed');
+    const resolve = vi.fn(async () => choice);
+    await syncSeeds(user, store, memory, resolve);
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({
+      id: 'a', local: null, cloud: seed('a', 'cloud edit'), reason: 'uncertain-upload',
+    });
+    const expected = choice === 'local' ? [seed('b'), seed('c')] : [seed('a', 'cloud edit'), seed('b'), seed('c')];
+    expect(store.list()).toEqual(expected);
+    expect(remote).toEqual(expected);
+    expect(JSON.parse(memory.getItem('mc-mapper:sync-base:123')!).pending).toBeNull();
+  });
+
+  it('leaves both sides intact when uncertain recovery is cancelled and can retry', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    memory.setItem(KEY, JSON.stringify([seed('a')]));
+    let remote: SavedSeed[] = [], revision = 0, first = true;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json({ revision, seeds: remote });
+      remote = JSON.parse(String(init.body)).seeds;
+      revision++;
+      if (first) {
+        first = false;
+        remote = [seed('a', 'cloud'), seed('b')];
+        revision++;
+        throw new TypeError('connection lost');
+      }
+      return json({ revision, seeds: remote });
+    }));
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('connection lost');
+    await expect(syncSeeds(user, store, memory, async () => null)).rejects.toThrow('cancelled');
     expect(store.list()).toEqual([seed('a')]);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(remote).toEqual([seed('a', 'cloud'), seed('b')]);
+    await syncSeeds(user, store, memory, async () => 'cloud');
+    expect(store.list()).toEqual([seed('a', 'cloud'), seed('b')]);
+    expect(remote).toEqual(store.list());
+  });
+
+  it('recovers when the interrupted upload did not reach the server', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    memory.setItem(KEY, JSON.stringify([seed('a')]));
+    let remote = [seed('b')], revision = 0, first = true;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json({ revision, seeds: remote });
+      if (first) {
+        first = false;
+        remote = [seed('b'), seed('c')];
+        revision++;
+        throw new TypeError('connection lost');
+      }
+      remote = JSON.parse(String(init.body)).seeds;
+      revision++;
+      return json({ revision, seeds: remote });
+    }));
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('connection lost');
+    const resolve = vi.fn(chooseLocal);
+    await syncSeeds(user, store, memory, resolve);
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ id: 'a', local: seed('a'), cloud: null, reason: 'uncertain-upload' });
+    expect(store.list()).toEqual([seed('a'), seed('b'), seed('c')]);
+    expect(remote).toEqual(store.list());
+  });
+
+  it('does not replace new local edits made during uncertain-upload conflict resolution', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    memory.setItem(KEY, JSON.stringify([seed('a')]));
+    let remote: SavedSeed[] = [], revision = 0, first = true;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json({ revision, seeds: remote });
+      remote = JSON.parse(String(init.body)).seeds;
+      revision++;
+      if (first) {
+        first = false;
+        remote = [seed('a', 'cloud')];
+        revision++;
+        throw new TypeError('connection lost');
+      }
+      return json({ revision, seeds: remote });
+    }));
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('connection lost');
+    await expect(syncSeeds(user, store, memory, async () => {
+      store.rename('a', 'new local edit');
+      return 'cloud';
+    })).rejects.toThrow('Local seeds changed');
+    expect(store.list()).toEqual([seed('a', 'new local edit')]);
+    expect(remote).toEqual([seed('a', 'cloud')]);
+    await syncSeeds(user, store, memory, chooseLocal);
+    expect(remote).toEqual([seed('a', 'new local edit')]);
+  });
+
+  it('re-prompts if the cloud changes while a recovered version is being uploaded', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    memory.setItem(KEY, JSON.stringify([seed('a')]));
+    let remote: SavedSeed[] = [], revision = 0, uploads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json({ revision, seeds: remote });
+      uploads++;
+      if (uploads === 1) {
+        remote = [seed('a', 'cloud first')];
+        revision += 2;
+        throw new TypeError('connection lost');
+      }
+      if (uploads === 2) {
+        remote = [seed('a', 'cloud later')];
+        revision++;
+        return json({ revision, seeds: remote }, 409);
+      }
+      remote = JSON.parse(String(init.body)).seeds;
+      revision++;
+      return json({ revision, seeds: remote });
+    }));
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('connection lost');
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('changed during sync');
+    expect(store.list()).toEqual([seed('a')]);
+    const resolve = vi.fn(async () => 'cloud' as const);
+    await syncSeeds(user, store, memory, resolve);
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ id: 'a', local: seed('a'), cloud: seed('a', 'cloud later') });
+    expect(store.list()).toEqual(remote);
+  });
+
+  it('asks about deletion during an upload even when that seed was unchanged by the upload', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    memory.setItem(KEY, JSON.stringify([seed('a'), seed('c')]));
+    let remote = [seed('a')], revision = 0, first = true;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json({ revision, seeds: remote });
+      remote = JSON.parse(String(init.body)).seeds;
+      revision++;
+      if (first) {
+        first = false;
+        store.remove('a');
+        remote = [...remote, seed('b')];
+        revision++;
+        throw new TypeError('connection lost');
+      }
+      return json({ revision, seeds: remote });
+    }));
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('connection lost');
+    const resolve = vi.fn(chooseLocal);
+    await syncSeeds(user, store, memory, resolve);
+    expect(resolve).toHaveBeenCalledWith({ id: 'a', local: null, cloud: seed('a'), reason: 'uncertain-upload' });
+    expect(store.list()).toEqual([seed('b'), seed('c')]);
+    expect(remote).toEqual(store.list());
   });
 
   it('accepts earlier cloud snapshots without tags or ratings and adds their defaults locally', async () => {

@@ -691,6 +691,9 @@ function syncControls() {
 }
 
 function resolveConflict(conflict: Conflict): Promise<'local' | 'cloud' | null> {
+  $('syncConflictHint').textContent = conflict.reason === 'uncertain-upload'
+    ? 'A previous upload may not have completed, and cloud data changed afterward. Choose which version to keep. A deleted version is shown as “Deleted”. Cancel leaves both sides unchanged.'
+    : 'Choose which version to keep. A deleted version is shown as “Deleted”. Cancel leaves both sides unchanged.';
   $('syncLocal').textContent = conflict.local ? JSON.stringify(conflict.local, null, 2) : 'Deleted';
   $('syncCloud').textContent = conflict.cloud ? JSON.stringify(conflict.cloud, null, 2) : 'Deleted';
   return new Promise((resolve) => {

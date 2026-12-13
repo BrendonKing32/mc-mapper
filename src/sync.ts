@@ -4,7 +4,10 @@ export class SyncError extends Error {
   constructor(message: string, readonly reason?: 'session' | 'account' | 'cancelled') { super(message); }
 }
 export type SyncUser = { id: string; login: string };
-export type Conflict = { id: string; local: SavedSeed | null; cloud: SavedSeed | null };
+export type Conflict = {
+  id: string; local: SavedSeed | null; cloud: SavedSeed | null;
+  reason?: 'uncertain-upload';
+};
 type Snapshot = { revision: number; seeds: SavedSeed[] };
 
 const same = (a: SavedSeed | null, b: SavedSeed | null) => JSON.stringify(a) === JSON.stringify(b);
@@ -107,6 +110,34 @@ function parseSnapshot(value: unknown): Snapshot {
 type PendingUpload = { revision: number; local: SavedSeed[]; remote: SavedSeed[]; target: SavedSeed[]; acknowledged: boolean };
 type SyncState = { base: SavedSeed[] | null; pending: PendingUpload | null };
 
+async function recoverUncertainUpload(
+  pending: PendingUpload, local: SavedSeed[], cloud: SavedSeed[],
+  resolve: (conflict: Conflict) => Promise<'local' | 'cloud' | null>,
+): Promise<SavedSeed[]> {
+  const beforeLocal = new Map(pending.local.map((seed) => [seed.id, seed]));
+  const beforeCloud = new Map(pending.remote.map((seed) => [seed.id, seed]));
+  const attempted = new Map(pending.target.map((seed) => [seed.id, seed]));
+  const here = new Map(local.map((seed) => [seed.id, seed]));
+  const there = new Map(cloud.map((seed) => [seed.id, seed]));
+  const ids = new Set([...beforeLocal.keys(), ...beforeCloud.keys(), ...attempted.keys(), ...here.keys(), ...there.keys()]);
+  const result: SavedSeed[] = [];
+  for (const id of ids) {
+    const oldLocal = beforeLocal.get(id) ?? null, oldCloud = beforeCloud.get(id) ?? null;
+    const target = attempted.get(id) ?? null, currentLocal = here.get(id) ?? null, currentCloud = there.get(id) ?? null;
+    let selected: SavedSeed | null;
+    if (same(currentLocal, currentCloud)) selected = currentLocal;
+    else if (!oldLocal && !currentLocal && same(oldCloud, target)) selected = currentCloud;
+    else if (!oldLocal && !oldCloud && !target && !currentCloud) selected = currentLocal;
+    else {
+      const choice = await resolve({ id, local: currentLocal, cloud: currentCloud, reason: 'uncertain-upload' });
+      if (!choice) throw new SyncError('Sync cancelled. Select Sync now to resume.', 'cancelled');
+      selected = choice === 'local' ? currentLocal : currentCloud;
+    }
+    if (selected) result.push(selected);
+  }
+  return result.sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id));
+}
+
 function readSyncState(storage: Storage, key: string): SyncState {
   try {
     const raw = storage.getItem(key);
@@ -163,7 +194,16 @@ export async function syncSeeds(
       state.pending = null;
       saveState();
     } else {
-      throw new SyncError('A previous upload could not be confirmed and cloud data has since changed. Sync stopped to protect your data.');
+      const reconciled = await recoverUncertainUpload(pending, local, remote.seeds, resolve);
+      flushLocal();
+      if (canonicalJson(store.syncSnapshot()) !== canonicalJson(local)) {
+        throw new SyncError('Local seeds changed during sync. Please sync again.');
+      }
+      store.replaceForSync(reconciled);
+      state.base = remote.seeds;
+      state.pending = null;
+      saveState();
+      local = reconciled;
     }
   }
   const merged = await mergeSeeds(state.base, local, remote.seeds, resolve);
