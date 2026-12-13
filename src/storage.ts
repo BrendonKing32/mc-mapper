@@ -33,6 +33,15 @@ const dimension = (v: unknown): Dimension => (v === 'nether' || v === 'end' ? v 
 const coord = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= WORLD_LIMIT ? v : null);
 const pinName = (v: unknown) => str(v, 200).trim().slice(0, MAX_PIN_NAME);
 
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
 function normalizePin(v: unknown): Pin | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
@@ -116,6 +125,36 @@ export function createSeedStore(storage: Storage | null = defaultStorage()) {
 
   return {
     list,
+    /** Refuse to sync unreadable or damaged storage as an empty collection. */
+    syncSnapshot(): SavedSeed[] {
+      if (!storage) throw new StorageError('Browser storage is not available, so seeds cannot be synced.');
+      list(); // migrate the legacy key before reading it
+      let raw: string | null;
+      try { raw = storage.getItem(KEY); } catch { throw new StorageError('Could not read browser storage for sync.'); }
+      if (raw === null) {
+        try {
+          if (storage.getItem(LEGACY_KEY) !== null) throw new StorageError('Could not migrate browser storage for sync.');
+        } catch { throw new StorageError('Could not read or migrate browser storage for sync.'); }
+        return [];
+      }
+      let data: unknown;
+      try { data = JSON.parse(raw); } catch { throw new StorageError('Saved seeds are damaged; sync was stopped.'); }
+      if (!Array.isArray(data)) throw new StorageError('Saved seeds are damaged; sync was stopped.');
+      const ids = new Set<string>();
+      return data.map((item) => {
+        const seed = normalize(item);
+        if (!seed || ids.has(seed.id) || !item || typeof item !== 'object' ||
+          !('created_at' in item) || Object.entries(item).some(([key, value]) =>
+            !(key in seed) || canonicalJson(value) !== canonicalJson(seed[key as keyof SavedSeed]))) {
+          throw new StorageError('Saved seeds contain unsupported or damaged data; sync was stopped to avoid data loss.');
+        }
+        ids.add(seed.id);
+        return seed;
+      });
+    },
+    replaceForSync(list: SavedSeed[]) {
+      write(list);
+    },
     add(s: NewSeed): SavedSeed {
       const n = normalize({ ...s, id: crypto.randomUUID(), created_at: Date.now() });
       if (!n) throw new StorageError('A seed and version are required.');

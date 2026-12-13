@@ -6,6 +6,15 @@ export type ChangelogEntry = { id: string; date: string; title: string; items: s
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-12-cloud-seed-sync',
+    date: '2026-12-12',
+    title: 'Optional cloud seed sync',
+    items: [
+      'Sign in with GitHub to sync saved seeds, notes, visited structures and pins between devices when cloud sync is configured.',
+      'Conflicting changes are yours to resolve. Local storage and JSON export/import remain available without signing in.',
+    ],
+  },
+  {
     id: '2026-11-09-generator-26-1-2',
     date: '2026-11-09',
     title: 'Updated biome generator',

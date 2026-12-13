@@ -26,11 +26,13 @@
       <label id="bedrockAckWrap" class="check" hidden><input type="checkbox" id="bedrockAck" /> I understand some Bedrock results are approximate.</label>
     </form>
     <details open><summary>Saved seeds</summary>
-      <p class="hint">Stored in this browser only. Export to back up or move them to another device.</p>
+      <p class="hint">Stored in this browser. Export a backup or optionally sync with a GitHub account.</p>
       <p id="savedMsg" class="note" role="status" hidden></p>
       <ul id="saved" class="list"></ul>
       <div class="row"><button type="button" id="exportSeeds" class="alt">Export</button><button type="button" id="importBtn" class="alt">Import</button></div>
       <input type="file" id="importSeeds" accept="application/json,.json" hidden />
+      <p id="syncStatus" class="hint" role="status">Checking cloud sync…</p>
+      <div class="row"><button type="button" id="syncSignIn" class="alt" hidden>Sign in with GitHub</button><button type="button" id="syncNow" class="alt" hidden>Sync now</button><button type="button" id="syncSignOut" class="alt" hidden>Sign out</button></div>
     </details>
     <details open><summary>Notes</summary>
       <p id="notesHint" class="hint">Save this seed to add notes and mark structures as visited.</p>
@@ -83,6 +85,12 @@
   <dialog id="changelog" aria-labelledby="changelogTitle"><div class="dlgBody">
     <div class="sideHead"><h2 id="changelogTitle">What's new</h2><button type="button" id="closeChangelog" class="alt iconBtn" aria-label="Close">✕</button></div>
     <div id="changelogList"></div>
+  </div></dialog>
+  <dialog id="syncConflict" aria-labelledby="syncConflictTitle"><div class="dlgBody">
+    <h2 id="syncConflictTitle">Resolve conflicting seed changes</h2>
+    <p>Choose which version to keep. A deleted version is shown as “Deleted”. Cancel leaves both sides unchanged.</p>
+    <div class="syncVersions"><section><h3>This device</h3><pre id="syncLocal"></pre></section><section><h3>Cloud</h3><pre id="syncCloud"></pre></section></div>
+    <div class="row"><button type="button" id="syncKeepLocal">Keep this device</button><button type="button" id="syncKeepCloud">Keep cloud</button><button type="button" id="syncCancel" class="alt">Cancel</button></div>
   </div></dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>

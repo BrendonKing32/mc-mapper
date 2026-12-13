@@ -1,9 +1,10 @@
 # MC Mapper
 
-Minecraft seed mapper for Cloudflare Workers (static assets). Enter a seed, get a pannable/zoomable Overworld biome map with structure markers, biome and structure filters, and saved seeds stored in your browser.
+Minecraft seed mapper for Cloudflare Workers. Enter a seed, get a pannable/zoomable Overworld biome map with structure markers, biome and structure filters, and saved seeds stored in your browser.
 
 - **Generation** runs in the browser: [cubiomes](https://github.com/Cubitect/cubiomes) (MIT, vendored in `vendor/cubiomes`) compiled to WASM (`public/wasm/cubiomes.wasm`, committed) and run in two Web Workers (tiles / structures).
-- **Saved seeds** live in the browser's `localStorage` (`src/storage.ts`). There is no server, so nobody else can see or change them, but they don't sync between browsers or devices. Use **Export** to download them as JSON and **Import** to load that file elsewhere. If the browser refuses to save (storage full, disabled, private mode), the sidebar shows the reason.
+- **Saved seeds** live in the browser's `localStorage` (`src/storage.ts`). They stay local unless you opt in to GitHub sign-in and sync. Use **Export** to download a JSON backup and **Import** to load it elsewhere. If browser storage is unavailable or full, the sidebar shows the reason.
+- **Optional cloud sync** copies saved seeds, notes, visited structures and pins to the signed-in GitHub account. After sign-in it syncs automatically on changes and reconnect, and **Sync now** retries manually. Initial sync combines both collections; subsequent deletions sync to other devices. If the same seed is changed on both sides, choose which version to keep or cancel. Sign-out leaves local and cloud data intact. Signing into a different account syncs this browser's local seeds to that account, so use care on shared devices. Keep exports as backups.
 - **Notes and visited structures** belong to a saved seed: once the seed on the map is saved, the sidebar's **Notes** box saves as you type, and clicking a structure lets you **Mark visited** (shown with a green check; **Hide visited** removes them from the map). They are included in Export/Import.
 - **Pins** also belong to a saved seed: tap the map's 📍 button then the map (or right-click the map) to drop a named pin in the current dimension. Click a pin for its coords, `/tp` command and portal coords, or to rename/remove it; the sidebar's **Pins** list jumps to any of them (switching dimension if needed). They are included in Export/Import.
 - **Nether portal calculator**: type Overworld or Nether X/Z in the sidebar to get the matching spot in the other dimension (X/Z ÷ 8, rounded down like the game; Y unchanged). **Use map center** fills it from the map, and **Show Overworld / Show Nether** jump the map there. Clicking a structure also offers **Nether portal coords** (or **Overworld portal coords** for Nether structures).
@@ -23,7 +24,17 @@ npm run build && npm run preview
 ```
 npm run deploy          # wrangler deploy (builds first, then uploads dist/ as Worker static assets)
 ```
-It's a static site served from Workers static assets (`wrangler.toml`): no Worker script, database or bindings to set up. With Cloudflare Workers Builds connected to the repo, set the **build command** to `npm run build` (Workers Builds ignores `[build]` in `wrangler.toml`, and without it `dist/` doesn't exist), set the **production branch** to `main`, and keep the default deploy commands (`npx wrangler deploy` for `main`, `npx wrangler preview` for other branches; the latter needs the `[previews]` block in `wrangler.toml`).
+The Worker serves the static assets and optional sync API (`wrangler.toml`). Without sync configuration the map and local backups work normally, and the sync control reports that the service is unavailable. With Cloudflare Workers Builds connected to the repo, set the **build command** to `npm run build` (Workers Builds ignores `[build]` in `wrangler.toml`), set the **production branch** to `main`, and keep the default deploy commands (`npx wrangler deploy` for `main`, `npx wrangler preview` for other branches).
+
+### Configure cloud sync
+
+1. Create a GitHub OAuth app with the deployed site's HTTPS homepage and callback URL `https://YOUR-HOST/auth/github/callback`. Use a separate OAuth app, Worker configuration, and D1 database for preview deployments; do not share production data with previews.
+2. Create a D1 database with `npx wrangler d1 create mc-mapper`. Uncomment the D1 block in `wrangler.toml`, replacing the placeholder with the returned database ID. Apply the schema with `npx wrangler d1 migrations apply mc-mapper --remote`.
+3. Configure `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` as Worker secrets with `npx wrangler secret put GITHUB_CLIENT_ID` and `npx wrangler secret put GITHUB_CLIENT_SECRET`. Set them for each deployment environment separately; never commit their values. Deploy the Worker.
+
+The Worker stores account IDs, login names, hashed session tokens and the latest seed collection in D1; it does not persist GitHub access tokens. Seed data stays in the account until deleted and synced; signing out does not delete it. To remove synced seeds, delete them while signed in and sync on each device before signing out. Cloudflare's own backup and recovery retention may outlive application-level deletion. GitHub OAuth and D1 must be configured before sign-in works.
+
+Worker API tests require a Node.js version with `node:sqlite` and TypeScript stripping: `node --test worker/index.check.mjs`.
 
 ## Rebuild the WASM
 `npm run wasm` (downloads wasi-sdk for macOS or Linux, ARM64 or x86-64, into `.cache/`; no Emscripten needed). Set `WASI_SDK_PATH` to use an existing SDK. Wrapper: `wasm/wrapper.c`.

@@ -9,6 +9,7 @@ import { MapView } from './map/map';
 import { readSharedMapState, writeSharedMapState } from './map/share';
 import { parseCoord, toNether, toOverworld } from './portal';
 import { parseSeed, seedParts } from './seed';
+import { getSyncUser, signOut, SyncError, syncSeeds, type Conflict, type SyncUser } from './sync';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const map = new MapView($('map') as HTMLCanvasElement);
@@ -78,10 +79,17 @@ function generate(at: { x: number; z: number } | null = null, sharedView?: { cx:
 $('seedForm').onsubmit = (e) => { e.preventDefault(); if (generate()) setSideOpen(false); };
 dimIn.onchange = () => updateDimStyling();
 
-// --- saved seeds (this browser only) ---
+// --- saved seeds ---
 const seeds = createSeedStore();
 const savedEl = $('saved');
 const savedMsg = $('savedMsg');
+let syncUser: SyncUser | null = null;
+let syncBusy = false, syncPending = false, syncTimer = 0;
+function scheduleSync() {
+  if (!syncUser) return;
+  clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(() => { void runSync(); }, 1500);
+}
 function showSavedMsg(msg: string, isError = false) {
   savedMsg.textContent = msg;
   savedMsg.classList.toggle('error', isError);
@@ -92,6 +100,7 @@ function attempt(fn: () => void, refresh = true) {
   try {
     fn();
     showSavedMsg('');
+    scheduleSync();
   } catch (e) {
     showSavedMsg(e instanceof StorageError ? e.message : 'Something went wrong saving seeds.', true);
   }
@@ -574,6 +583,104 @@ $<HTMLButtonElement>('copyLink').onclick = async () => {
   }
 };
 
+// --- optional account sync ---
+const syncStatus = $('syncStatus');
+const syncSignIn = $<HTMLButtonElement>('syncSignIn');
+const syncNow = $<HTMLButtonElement>('syncNow');
+const syncSignOut = $<HTMLButtonElement>('syncSignOut');
+const conflictDialog = $<HTMLDialogElement>('syncConflict');
+
+function syncControls() {
+  syncSignIn.hidden = !!syncUser;
+  syncNow.hidden = !syncUser;
+  syncSignOut.hidden = !syncUser;
+  syncSignIn.disabled = syncNow.disabled = syncSignOut.disabled = syncBusy;
+}
+
+function resolveConflict(conflict: Conflict): Promise<'local' | 'cloud' | null> {
+  $('syncLocal').textContent = conflict.local ? JSON.stringify(conflict.local, null, 2) : 'Deleted';
+  $('syncCloud').textContent = conflict.cloud ? JSON.stringify(conflict.cloud, null, 2) : 'Deleted';
+  return new Promise((resolve) => {
+    let choice: 'local' | 'cloud' | null = null;
+    $('syncKeepLocal').onclick = () => { choice = 'local'; conflictDialog.close(); };
+    $('syncKeepCloud').onclick = () => { choice = 'cloud'; conflictDialog.close(); };
+    $('syncCancel').onclick = () => conflictDialog.close();
+    conflictDialog.onclose = () => resolve(choice);
+    conflictDialog.showModal();
+  });
+}
+
+function flushNotesForSync() {
+  saveNotes();
+  const saved = seeds.list().find((s) => s.id === notesOwner);
+  if (saved && saved.notes !== notesIn.value) throw new StorageError('Could not save your notes; sync stopped.');
+}
+
+async function runSync() {
+  if (!syncUser) return;
+  if (syncBusy) { syncPending = true; return; }
+  syncBusy = true;
+  syncControls();
+  syncStatus.textContent = 'Syncing…';
+  try {
+    await syncSeeds(syncUser, seeds, localStorage, resolveConflict, flushNotesForSync);
+    refreshSaved();
+    syncStatus.textContent = `Synced with GitHub as ${syncUser.login}.`;
+  } catch (e) {
+    if (e instanceof SyncError && (e.reason === 'session' || e.reason === 'account')) {
+      syncUser = null;
+      syncPending = false;
+      clearTimeout(syncTimer);
+    }
+    syncStatus.textContent = e instanceof Error ? e.message : 'Cloud sync failed.';
+  } finally {
+    syncBusy = false;
+    syncControls();
+    if (syncPending) { syncPending = false; scheduleSync(); }
+  }
+}
+
+syncSignIn.onclick = () => { location.assign('/auth/github'); };
+syncNow.onclick = () => { void runSync(); };
+syncSignOut.onclick = async () => {
+  syncBusy = true;
+  syncControls();
+  try {
+    if (!syncUser) return;
+    await signOut(syncUser);
+    syncUser = null;
+    clearTimeout(syncTimer);
+    syncStatus.textContent = 'Signed out. Seeds remain on this device and in your account.';
+  } catch (e) {
+    if (e instanceof SyncError && (e.reason === 'session' || e.reason === 'account')) syncUser = null;
+    syncStatus.textContent = e instanceof Error ? e.message : 'Could not sign out.';
+  } finally {
+    syncBusy = false;
+    syncControls();
+  }
+};
+async function initSync() {
+  try {
+    const url = new URL(location.href);
+    const authError = url.searchParams.get('auth_error');
+    if (authError) {
+      url.searchParams.delete('auth_error');
+      history.replaceState(null, '', url);
+    }
+    syncUser = await getSyncUser();
+    syncControls();
+    if (authError) syncStatus.textContent = `GitHub sign-in failed (${authError}). Please try again.`;
+    else if (syncUser) await runSync();
+    else syncStatus.textContent = 'Not signed in. Your seeds stay on this device.';
+  } catch (e) {
+    syncStatus.textContent = e instanceof Error ? `Cloud sync unavailable: ${e.message}` : 'Cloud sync unavailable.';
+  }
+}
+window.addEventListener('online', scheduleSync);
+window.addEventListener('storage', (event) => {
+  if (event.key === 'mc-mapper:seeds:v1') { refreshSaved(); scheduleSync(); }
+});
+
 // --- boot: seed from URL, else first saved ---
 refreshSaved();
 const q = new URLSearchParams(location.search);
@@ -583,3 +690,4 @@ else {
   largeIn.checked = initialShare.large ?? false;
   load({ seed: q.get('seed')!, edition: (q.get('edition') as Edition) || 'java', version: q.get('version') || '', dimension: q.get('dimension') || '' }, initialShare.view);
 }
+void initSync();

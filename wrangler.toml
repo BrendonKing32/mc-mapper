@@ -1,7 +1,8 @@
 name = "mc-mapper"
 compatibility_date = "2025-01-01"
 
-# Static site served by Workers static assets; no Worker script.
+# The Worker handles authentication and sync; other requests are served as static assets.
+main = "worker/index.ts"
 # [build] makes a local `wrangler deploy` build first. Workers Builds ignores it, so its
 # build command must be set to `npm run build` in the Cloudflare dashboard.
 [build]
@@ -9,6 +10,20 @@ command = "npm run build"
 
 [assets]
 directory = "./dist"
+binding = "ASSETS"
+
+# Optional sync setup:
+# 1. Create a D1 database with `npx wrangler d1 create mc-mapper`, then uncomment
+#    this block and replace the database ID.
+# 2. Run `npx wrangler d1 migrations apply mc-mapper --remote`.
+# 3. Create a GitHub OAuth app with callback https://YOUR_DOMAIN/auth/github/callback.
+#    Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET as Worker secrets. Deploy the Worker.
+# Without this binding the static site remains available; sync returns 503.
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "mc-mapper"
+# database_id = "REPLACE_WITH_D1_DATABASE_ID"
+# migrations_dir = "migrations"
 
 # Workers Builds runs `wrangler preview` for non-production branches, which needs this block (empty is fine).
 [previews]
