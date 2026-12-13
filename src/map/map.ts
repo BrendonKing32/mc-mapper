@@ -22,6 +22,8 @@ export class MapView {
   // Separate workers so slow structure searches never stall tile generation (and vice versa).
   private worker = new Worker(new URL('../worker/gen.worker.ts', import.meta.url), { type: 'module' });
   private structWorker = new Worker(new URL('../worker/gen.worker.ts', import.meta.url), { type: 'module' });
+  private wasmBytes: Promise<ArrayBuffer> | null = null;
+  private workersStarted = false;
   private tiles = new TileCache<Tile>(TILE_BUDGET, (t) => {
     if (t.canvas) t.canvas.width = t.canvas.height = 0; // release the backing store promptly
   });
@@ -77,10 +79,25 @@ export class MapView {
     this.selected = null;
     this.onSelect(null);
     this.selectPin(null);
-    this.worker.postMessage({ op: 'init', gen: this.gen, mc, lo, hi, large, dim, bedrock });
-    this.structWorker.postMessage({ op: 'init', gen: this.gen, mc, lo, hi, large, dim, bedrock, quiet: true });
     this.onStatus('Generating…');
     this.cx = 0; this.cz = 0;
+    const gen = this.gen;
+    // Fetch from the page: WebKit can fail a worker's first offline WASM request.
+    this.wasmBytes ??= fetch('/wasm/cubiomes.wasm').then((response) => {
+      if (!response.ok) throw new Error(`Could not load generator (${response.status}).`);
+      return response.arrayBuffer();
+    });
+    const bytes = this.wasmBytes;
+    void bytes.then((wasm) => {
+      if (gen !== this.gen) return;
+      const init = { op: 'init', gen, mc, lo, hi, large, dim, bedrock, wasm: this.workersStarted ? undefined : wasm };
+      this.worker.postMessage(init);
+      this.structWorker.postMessage({ ...init, quiet: true });
+      this.workersStarted = true;
+    }).catch((error: unknown) => {
+      if (this.wasmBytes === bytes) this.wasmBytes = null;
+      if (gen === this.gen) this.onStatus(`Generation failed: ${String(error)}`);
+    });
   }
 
   setBiomeFilter(ids: Set<number>) {

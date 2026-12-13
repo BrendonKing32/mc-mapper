@@ -1,6 +1,4 @@
 /// <reference lib="webworker" />
-const wasmUrl = '/wasm/cubiomes.wasm';
-
 type Exports = {
   memory: WebAssembly.Memory;
   _initialize?: () => void;
@@ -16,12 +14,13 @@ type Exports = {
 
 let ex: Exports;
 let dim = 0; // 0 = Overworld, -1 = Nether (strongholds/spawn only exist in the Overworld)
-const ready = (async () => {
+async function initialize(wasm: ArrayBuffer) {
   const wasi = new Proxy({}, { get: () => () => 0 });
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), { wasi_snapshot_preview1: wasi });
+  const { instance } = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: wasi });
   ex = instance.exports as unknown as Exports;
   ex._initialize?.();
-})();
+}
+let ready: Promise<void> | undefined;
 
 const MAX = 4096;
 // Stronghold generation is slow (biome searches); compute lazily in growing batches and cache per world.
@@ -46,6 +45,8 @@ const readPairs = (ptr: number, n: number) => Array.from(new Int32Array(ex.memor
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
+    if (!ready && m.op === 'init' && m.wasm instanceof ArrayBuffer) ready = initialize(m.wasm);
+    if (!ready) throw new Error('Generator has not been initialized.');
     await ready;
     handle(m);
   } catch (err) {
