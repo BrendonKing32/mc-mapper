@@ -8,14 +8,20 @@ export type SavedSeed = {
   /** Structures marked as visited, as `structureKey()` strings. */
   visited: string[];
   pins: Pin[];
+  tags: string[];
+  rating: number | null;
   created_at: number;
 };
-export type NewSeed = Omit<SavedSeed, 'id' | 'created_at' | 'visited' | 'pins'> & { visited?: string[]; pins?: Pin[] };
+export type NewSeed = Omit<SavedSeed, 'id' | 'created_at' | 'visited' | 'pins' | 'tags' | 'rating'> & {
+  visited?: string[]; pins?: Pin[]; tags?: string[]; rating?: number | null;
+};
 
 export const MAX_NOTES = 5000;
 export const MAX_VISITED = 5000;
 export const MAX_PINS = 1000;
 export const MAX_PIN_NAME = 60;
+export const MAX_TAGS = 20;
+export const MAX_TAG_LENGTH = 30;
 /** Minecraft's world border; pins outside it are dropped. */
 const WORLD_LIMIT = 30_000_000;
 /** Identifies a structure within a seed: cubiomes type plus block position (types are unique per dimension). */
@@ -32,6 +38,16 @@ const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max
 const dimension = (v: unknown): Dimension => (v === 'nether' || v === 'end' ? v : 'overworld');
 const coord = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= WORLD_LIMIT ? v : null);
 const pinName = (v: unknown) => str(v, 200).trim().slice(0, MAX_PIN_NAME);
+function normalizeTags(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  return v.filter((tag): tag is string => typeof tag === 'string')
+    .map((tag) => tag.trim().slice(0, MAX_TAG_LENGTH))
+    .filter((tag) => !!tag && !seen.has(tag.toLowerCase()) && !!seen.add(tag.toLowerCase()))
+    .slice(0, MAX_TAGS);
+}
+const normalizeRating = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 5 ? v : null;
 
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -78,6 +94,8 @@ export function normalize(v: unknown): SavedSeed | null {
     pins: Array.isArray(o.pins)
       ? o.pins.map(normalizePin).filter((p): p is Pin => !!p && !seen.has(p.id) && !!seen.add(p.id)).slice(0, MAX_PINS)
       : [],
+    tags: normalizeTags(o.tags),
+    rating: normalizeRating(o.rating),
     created_at: typeof o.created_at === 'number' && Number.isFinite(o.created_at) ? o.created_at : Date.now(),
   };
 }
@@ -166,6 +184,17 @@ export function createSeedStore(storage: Storage | null = defaultStorage()) {
     },
     setNotes(id: string, notes: string) {
       write(list().map((s) => (s.id === id ? { ...s, notes: notes.slice(0, MAX_NOTES) } : s)));
+    },
+    setTags(id: string, tags: string[]) {
+      if (tags.some((tag) => tag.trim().length > MAX_TAG_LENGTH) ||
+          new Set(tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean)).size > MAX_TAGS) {
+        throw new StorageError(`Use at most ${MAX_TAGS} tags, each at most ${MAX_TAG_LENGTH} characters.`);
+      }
+      write(list().map((s) => (s.id === id ? { ...s, tags: normalizeTags(tags) } : s)));
+    },
+    setRating(id: string, rating: number | null) {
+      if (rating !== null && normalizeRating(rating) === null) throw new StorageError('Choose a rating from 1 to 5, or clear it.');
+      write(list().map((s) => (s.id === id ? { ...s, rating } : s)));
     },
     setVisited(id: string, key: string, visited: boolean) {
       write(list().map((s) => {

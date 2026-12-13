@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import worker from '../worker/index';
 import { createSeedStore, KEY, type SavedSeed } from '../src/storage';
 import { syncSeeds } from '../src/sync';
+import { createNotesDraft } from '../src/notes-draft';
 
 class MemoryStorage implements Storage {
   private data = new Map<string, string>();
@@ -51,11 +52,12 @@ it('syncs two devices through the Worker, including conflicts and deletions', as
     if (init?.method === 'PUT') headers.set('Origin', 'https://mapper.example');
     return worker.fetch(new Request(`https://mapper.example${input}`, { ...init, headers }), env);
   });
+
   const user = { id: '123', login: 'player' };
   const a = new MemoryStorage(), b = new MemoryStorage();
   const storeA = createSeedStore(a), storeB = createSeedStore(b);
   const seed: SavedSeed = { id: 'seed', name: 'Home', seed: '1', edition: 'java', version: '1.20',
-    dimension: 'overworld', notes: '', visited: [], pins: [], created_at: 1 };
+    dimension: 'overworld', notes: '', visited: [], pins: [], tags: [], rating: null, created_at: 1 };
   a.setItem(KEY, JSON.stringify([seed]));
   const chooseLocal = async () => 'local' as const;
   await syncSeeds(user, storeA, a, chooseLocal);
@@ -74,4 +76,25 @@ it('syncs two devices through the Worker, including conflicts and deletions', as
   await syncSeeds(user, storeA, a, chooseLocal);
   await syncSeeds(user, storeB, b, chooseLocal);
   expect(storeB.list()).toEqual([]);
+});
+
+it('preserves a draft typed during a cloud pull instead of replacing it', async () => {
+  const memory = new MemoryStorage(), store = createSeedStore(memory);
+  const seed: SavedSeed = { id: 'seed', name: 'Home', seed: '1', edition: 'java', version: '1.20',
+    dimension: 'overworld', notes: 'old', visited: [], pins: [], tags: [], rating: null, created_at: 1 };
+  memory.setItem(KEY, JSON.stringify([seed]));
+  memory.setItem('mc-mapper:sync-base:123', JSON.stringify([seed]));
+  const draft = createNotesDraft();
+  let input = draft.refresh(seed.id, seed.notes, '');
+  const flush = () => {
+    if (draft.isDirty(input)) { store.setNotes(seed.id, input); draft.saved(input); }
+  };
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    input = 'typing during pull';
+    return Response.json({ revision: 1, seeds: [{ ...seed, notes: 'remote edit' }] });
+  }));
+  await expect(syncSeeds({ id: '123', login: 'player' }, store, memory, async () => 'cloud', flush))
+    .rejects.toThrow('Local seeds changed');
+  expect(store.list()[0].notes).toBe('typing during pull');
+  expect(input).toBe('typing during pull');
 });

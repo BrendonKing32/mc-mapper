@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSeedStore, KEY, type SavedSeed } from '../src/storage';
-import { mergeSeeds, syncSeeds } from '../src/sync';
+import { mergeSeeds, startSyncPolling, syncSeeds, withSyncLock } from '../src/sync';
 
 class MemoryStorage implements Storage {
   private data = new Map<string, string>();
@@ -14,7 +14,7 @@ class MemoryStorage implements Storage {
 
 const seed = (id: string, name = id): SavedSeed => ({
   id, name, seed: id, edition: 'java', version: '1.20', dimension: 'overworld',
-  notes: '', visited: [], pins: [], created_at: 1,
+  notes: '', visited: [], pins: [], tags: [], rating: null, created_at: 1,
 });
 const user = { id: '123', login: 'player' };
 const chooseLocal = async () => 'local' as const;
@@ -56,7 +56,7 @@ describe('sync transport', () => {
     vi.stubGlobal('fetch', fetchMock);
     await syncSeeds(user, store, memory, chooseLocal);
     expect(store.list()).toEqual([seed('a'), seed('b')]);
-    expect(JSON.parse(memory.getItem('mc-mapper:sync-base:123')!)).toEqual(store.list());
+    expect(JSON.parse(memory.getItem('mc-mapper:sync-base:123')!).base).toEqual(store.list());
     expect(fetchMock.mock.calls[0][1].headers).toEqual({ 'X-Sync-User': user.id });
   });
 
@@ -71,7 +71,64 @@ describe('sync transport', () => {
       }));
     await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('Local seeds changed');
     expect(store.list()).toEqual([seed('a', 'edited')]);
-    expect(memory.getItem('mc-mapper:sync-base:123')).toBeNull();
+    expect(JSON.parse(memory.getItem('mc-mapper:sync-base:123')!).pending.acknowledged).toBe(true);
+  });
+
+  it('preserves a deletion during first upload without deleting remote-only seeds on retry', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    memory.setItem(KEY, JSON.stringify([seed('a')]));
+    let remote = [seed('b')], revision = 0, first = true;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json({ revision, seeds: remote });
+      remote = JSON.parse(String(init.body)).seeds;
+      revision++;
+      if (first) { first = false; store.remove('a'); }
+      return json({ revision, seeds: remote });
+    }));
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('Local seeds changed');
+    await syncSeeds(user, store, memory, chooseLocal);
+    expect(store.list()).toEqual([seed('b')]);
+    expect(remote).toEqual([seed('b')]);
+  });
+
+  it('recovers a committed upload whose response was lost', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    memory.setItem(KEY, JSON.stringify([seed('a')]));
+    let remote: SavedSeed[] = [], revision = 0, first = true;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json({ revision, seeds: remote });
+      remote = JSON.parse(String(init.body)).seeds;
+      revision++;
+      if (first) { first = false; store.remove('a'); throw new TypeError('connection lost'); }
+      return json({ revision, seeds: remote });
+    }));
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('connection lost');
+    await syncSeeds(user, store, memory, chooseLocal);
+    expect(store.list()).toEqual([]);
+    expect(remote).toEqual([]);
+  });
+
+  it('does not assume an uncertain upload succeeded if another cloud revision intervened', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    memory.setItem(KEY, JSON.stringify([seed('a')]));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json({ revision: 1, seeds: [] }))
+      .mockRejectedValueOnce(new TypeError('connection lost'))
+      .mockResolvedValueOnce(json({ revision: 3, seeds: [seed('b')] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('connection lost');
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('could not be confirmed');
+    expect(store.list()).toEqual([seed('a')]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('accepts earlier cloud snapshots without tags or ratings and adds their defaults locally', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    const { tags, rating, ...legacy } = seed('a');
+    const fetchMock = vi.fn().mockResolvedValueOnce(json({ revision: 1, seeds: [legacy] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await syncSeeds(user, store, memory, chooseLocal);
+    expect(store.list()).toEqual([{ ...legacy, tags, rating }]);
   });
 
   it('stops on malformed local data and stale cloud revisions without replacing local data', async () => {
@@ -85,6 +142,41 @@ describe('sync transport', () => {
     fetchMock.mockResolvedValueOnce(json({ revision: 2, seeds: [] })).mockResolvedValueOnce(json({}, 409));
     await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('changed during sync');
     expect(store.list()).toEqual([seed('a')]);
+  });
+
+  describe('sync polling', () => {
+    it('polls visible, enabled sessions and on visibility changes, and stops when disabled', () => {
+      vi.useFakeTimers();
+      try {
+        const page = new EventTarget() as Document;
+        Object.defineProperty(page, 'visibilityState', { value: 'visible', writable: true });
+        let enabled = true;
+        const schedule = vi.fn();
+        const stop = startSyncPolling(() => enabled, schedule, page);
+        vi.advanceTimersByTime(30_000);
+        expect(schedule).toHaveBeenCalledTimes(1);
+        Object.defineProperty(page, 'visibilityState', { value: 'hidden' });
+        vi.advanceTimersByTime(30_000);
+        expect(schedule).toHaveBeenCalledTimes(1);
+        Object.defineProperty(page, 'visibilityState', { value: 'visible' });
+        page.dispatchEvent(new Event('visibilitychange'));
+        expect(schedule).toHaveBeenCalledTimes(2);
+        enabled = false;
+        vi.advanceTimersByTime(30_000);
+        expect(schedule).toHaveBeenCalledTimes(2);
+        stop();
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('requires a cross-tab lock before running synchronization', async () => {
+      const operation = vi.fn(async () => 'done');
+      await expect(withSyncLock(undefined, operation)).rejects.toThrow('Web Locks');
+      expect(operation).not.toHaveBeenCalled();
+      const locks = { async request<T>(_name: string, callback: () => Promise<T>) { return callback(); } };
+      const request = vi.spyOn(locks, 'request');
+      await expect(withSyncLock(locks, operation)).resolves.toBe('done');
+      expect(request).toHaveBeenCalledWith('mc-mapper:seed-sync', operation);
+    });
   });
 
   it('rejects cloud records that would be silently normalized or truncated', async () => {

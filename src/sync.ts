@@ -1,7 +1,7 @@
 import { canonicalJson, normalize, type SavedSeed, type SeedStore } from './storage';
 
 export class SyncError extends Error {
-  constructor(message: string, readonly reason?: 'session' | 'account') { super(message); }
+  constructor(message: string, readonly reason?: 'session' | 'account' | 'cancelled') { super(message); }
 }
 export type SyncUser = { id: string; login: string };
 export type Conflict = { id: string; local: SavedSeed | null; cloud: SavedSeed | null };
@@ -14,7 +14,10 @@ function seedsFrom(value: unknown): SavedSeed[] {
   const ids = new Set<string>();
   return value.map((item) => {
     const seed = normalize(item);
-    if (!seed || ids.has(seed.id) || canonicalJson(seed) !== canonicalJson(item)) {
+    if (!seed || ids.has(seed.id) || !item || typeof item !== 'object'
+      || Object.entries(item).some(([key, value]) =>
+        !(key in seed) || canonicalJson(value) !== canonicalJson(seed[key as keyof SavedSeed]))
+      || Object.keys(seed).some((key) => !(key in item) && key !== 'tags' && key !== 'rating')) {
       throw new SyncError('The cloud returned invalid or unsupported seed data. Sync stopped.');
     }
     ids.add(seed.id);
@@ -42,7 +45,7 @@ export async function mergeSeeds(
     else if (b && same(r, b)) selected = l;
     else {
       const choice = await resolve({ id, local: l, cloud: r });
-      if (!choice) throw new SyncError('Sync cancelled. No changes were applied.');
+      if (!choice) throw new SyncError('Sync cancelled. Select Sync now to resume.', 'cancelled');
       selected = choice === 'local' ? l : r;
     }
     if (selected) result.push(selected);
@@ -80,12 +83,48 @@ export async function signOut(user: SyncUser): Promise<void> {
   await responseJson(await fetch('/api/logout', { method: 'POST', headers: { 'X-Sync-User': user.id } }));
 }
 
+export function startSyncPolling(enabled: () => boolean, schedule: () => void, page: Document = document): () => void {
+  const poll = () => { if (page.visibilityState === 'visible' && enabled()) schedule(); };
+  const timer = setInterval(poll, 30_000);
+  page.addEventListener('visibilitychange', poll);
+  return () => { clearInterval(timer); page.removeEventListener('visibilitychange', poll); };
+}
+
+type SyncLocks = { request<T>(name: string, callback: () => Promise<T>): Promise<T> };
+export async function withSyncLock<T>(locks: SyncLocks | undefined, operation: () => Promise<T>): Promise<T> {
+  if (!locks) throw new SyncError('Cloud sync requires browser support for Web Locks. Local seeds are unchanged.');
+  return locks.request('mc-mapper:seed-sync', operation);
+}
+
 function parseSnapshot(value: unknown): Snapshot {
   if (!value || typeof value !== 'object' || !('revision' in value) || !('seeds' in value)
     || !Number.isSafeInteger(value.revision) || (value.revision as number) < 0) {
     throw new SyncError('The cloud returned an invalid revision. Sync stopped.');
   }
   return { revision: value.revision as number, seeds: seedsFrom(value.seeds) };
+}
+
+type PendingUpload = { revision: number; local: SavedSeed[]; remote: SavedSeed[]; target: SavedSeed[]; acknowledged: boolean };
+type SyncState = { base: SavedSeed[] | null; pending: PendingUpload | null };
+
+function readSyncState(storage: Storage, key: string): SyncState {
+  try {
+    const raw = storage.getItem(key);
+    if (raw === null) return { base: null, pending: null };
+    const value: unknown = JSON.parse(raw);
+    if (Array.isArray(value)) return { base: seedsFrom(value), pending: null };
+    if (!value || typeof value !== 'object' || !('base' in value) || !('pending' in value)) throw new Error();
+    const base = value.base === null ? null : seedsFrom(value.base);
+    if (value.pending === null) return { base, pending: null };
+    const p = value.pending;
+    if (!p || typeof p !== 'object' || !('revision' in p) || !Number.isSafeInteger(p.revision)
+      || (p.revision as number) < 0 || !('local' in p) || !('remote' in p) || !('target' in p)
+      || !('acknowledged' in p) || typeof p.acknowledged !== 'boolean') throw new Error();
+    return { base, pending: { revision: p.revision as number, local: seedsFrom(p.local), remote: seedsFrom(p.remote),
+      target: seedsFrom(p.target), acknowledged: p.acknowledged } };
+  } catch {
+    throw new SyncError('Could not read the previous sync state. Sync stopped.');
+  }
 }
 
 /** Sync never overwrites local edits made while a network request or conflict dialog is open. */
@@ -95,37 +134,67 @@ export async function syncSeeds(
   flushLocal: () => void = () => {},
 ): Promise<void> {
   const key = `mc-mapper:sync-base:${user.id}`;
-  let base: SavedSeed[] | null = null;
-  try {
-    const raw = storage.getItem(key);
-    if (raw !== null) base = seedsFrom(JSON.parse(raw));
-  } catch {
-    throw new SyncError('Could not read the previous sync state. Sync stopped.');
-  }
+  const state = readSyncState(storage, key);
+  const saveState = () => {
+    try { storage.setItem(key, JSON.stringify(state)); } catch {
+      throw new SyncError('Could not save sync state. Free browser storage and sync again.');
+    }
+  };
   flushLocal();
-  const local = store.syncSnapshot();
+  let local = store.syncSnapshot();
   const headers = { 'X-Sync-User': user.id };
   const remote = parseSnapshot(await responseJson(await fetch('/api/seeds', { cache: 'no-store', headers })));
-  const merged = await mergeSeeds(base, local, remote.seeds, resolve);
+  if (state.pending) {
+    const pending = state.pending;
+    const confirmed = pending.acknowledged || (remote.revision === pending.revision + 1
+      && canonicalJson(remote.seeds) === canonicalJson(pending.target));
+    if (confirmed) {
+      const reconciled = await mergeSeeds(pending.local, local, pending.target, resolve);
+      flushLocal();
+      if (canonicalJson(store.syncSnapshot()) !== canonicalJson(local)) {
+        throw new SyncError('Local seeds changed during sync. Please sync again.');
+      }
+      store.replaceForSync(reconciled);
+      state.base = pending.target;
+      state.pending = null;
+      saveState();
+      local = reconciled;
+    } else if (remote.revision === pending.revision && canonicalJson(remote.seeds) === canonicalJson(pending.remote)) {
+      state.pending = null;
+      saveState();
+    } else {
+      throw new SyncError('A previous upload could not be confirmed and cloud data has since changed. Sync stopped to protect your data.');
+    }
+  }
+  const merged = await mergeSeeds(state.base, local, remote.seeds, resolve);
   flushLocal();
-  if (JSON.stringify(store.syncSnapshot()) !== JSON.stringify(local)) {
+  if (canonicalJson(store.syncSnapshot()) !== canonicalJson(local)) {
     throw new SyncError('Local seeds changed during sync. Please sync again.');
   }
   if (JSON.stringify(merged) !== JSON.stringify(remote.seeds)) {
-    const updated = parseSnapshot(await responseJson(await fetch('/api/seeds', {
+    state.pending = { revision: remote.revision, local, remote: remote.seeds, target: merged, acknowledged: false };
+    saveState();
+    const response = await fetch('/api/seeds', {
       method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ revision: remote.revision, seeds: merged }),
-    })));
-    if (JSON.stringify(updated.seeds) !== JSON.stringify(merged)) {
+    });
+    if (response.status >= 400 && response.status < 500) {
+      state.pending = null;
+      saveState();
+    }
+    const updated = parseSnapshot(await responseJson(response));
+    if (canonicalJson(updated.seeds) !== canonicalJson(merged) || updated.revision !== remote.revision + 1) {
       throw new SyncError('The cloud returned unexpected data after sync. Local seeds were not changed.');
     }
+    state.pending!.acknowledged = true;
+    saveState();
   }
   flushLocal();
-  if (JSON.stringify(store.syncSnapshot()) !== JSON.stringify(local)) {
+  if (canonicalJson(store.syncSnapshot()) !== canonicalJson(local)) {
     throw new SyncError('Local seeds changed during sync. Please sync again.');
   }
   store.replaceForSync(merged);
-  try { storage.setItem(key, JSON.stringify(merged)); } catch {
-    throw new SyncError('Seeds were synced, but the sync state could not be saved. Free browser storage and sync again.');
-  }
+  state.base = merged;
+  state.pending = null;
+  saveState();
 }

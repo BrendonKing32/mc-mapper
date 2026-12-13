@@ -10,8 +10,17 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12-12',
     title: 'Optional cloud seed sync',
     items: [
-      'Sign in with GitHub to sync saved seeds, notes, visited structures and pins between devices when cloud sync is configured.',
+      'Sign in with GitHub to sync saved seeds, notes, visited structures, pins, tags and ratings between devices when cloud sync is configured.',
       'Conflicting changes are yours to resolve. Local storage and JSON export/import remain available without signing in.',
+    ],
+  },
+  {
+    id: '2026-12-12-seed-browser',
+    date: '2026-12-12',
+    title: 'Compare saved seeds',
+    items: [
+      'Search and tag saved seeds, give them a personal rating, and compare selected seeds side by side.',
+      'Export and import collections with tags and ratings. Collections stay local unless you sync or share the file.',
     ],
   },
   {
