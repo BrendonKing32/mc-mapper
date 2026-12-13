@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { JAVA_VERSIONS, LATEST_GENERATOR } from '../src/data/versions';
+import { STRUCTURES } from '../src/data/structures';
 
 type GeneratorExports = {
   memory: WebAssembly.Memory;
@@ -111,6 +112,42 @@ describe('updated biome generator', () => {
 });
 
 describe('legacy generation', () => {
+  // These positions were captured from the pre-upgrade WASM for seed 6666.
+  it.each([
+    ['end_city', 20, 1, 0, -4448, -4704],
+    ['end_city', 20, 1, 1, -4744, -5000],
+    ['end_gateway', 21, 1, 0, 4607, -7827],
+    ['end_gateway', 21, 1, 1, 4607, -7827],
+    ['trail_ruins', 23, 0, 0, 880, -2944],
+    ['trail_ruins', 23, 0, 1, 880, -2944],
+    ['trial_chambers', 24, 0, 0, 2176, -2928],
+    ['trial_chambers', 24, 0, 1, 2176, -2928],
+  ] as [string, number, number, number, number, number][])(
+    'preserves %s ID %i, dimension %i, bedrock=%i at (%i, %i)',
+    (key, type, dim, bedrock, x, z) => {
+      expect(STRUCTURES.find((s) => s.key === key)?.type).toBe(type);
+      ex.mc_init(28, 6666, 0, 0, dim, bedrock);
+      const out = ex.mc_malloc(8);
+      try {
+        expect(ex.mc_structures(type, x, z, x, z, out, 1)).toBe(1);
+        expect([...new Int32Array(ex.memory.buffer, out, 2)]).toEqual([x, z]);
+      } finally {
+        ex.mc_free(out);
+      }
+    },
+  );
+
+  it.each([0, 1])('does not mislabel End gateways as End islands (bedrock=%i)', (bedrock) => {
+    expect(STRUCTURES.find((s) => s.key === 'end_island')?.type).toBe(22);
+    ex.mc_init(28, 6666, 0, 0, 1, bedrock);
+    const out = ex.mc_malloc(8);
+    try {
+      expect(ex.mc_structures(22, 4607, -7827, 4607, -7827, out, 1)).toBe(0);
+    } finally {
+      ex.mc_free(out);
+    }
+  });
+
   // Captured from the pre-upgrade committed WASM with the same full 64-bit seed and tile range.
   it.each([
     [10, 0, 'cf2a7f2ce4da3a053b143fa302a3d546322eb7e9745e02654648c08a19e38ea5'],

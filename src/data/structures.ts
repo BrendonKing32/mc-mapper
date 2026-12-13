@@ -1,4 +1,5 @@
-// `type` is cubiomes' StructureType; 100 = strongholds (handled specially).
+// `type` is a stable public structure ID translated to cubiomes' enum in the WASM wrapper.
+// 100 = strongholds (handled specially).
 // `dim` is the dimension the structure generates in (0 = Overworld, -1 = Nether, 1 = End); defaults to 0.
 // `bedrockApprox`: no Bedrock placement data, so Bedrock maps show where Java would put it.
 export type StructureDef = {

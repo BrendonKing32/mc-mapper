@@ -206,6 +206,17 @@ static int bedrock_structures(int type, int x0, int z0, int x1, int z1, int *out
 // Java's placement, so are approximate.
 int mc_structures(int type, int x0, int z0, int x1, int z1, int *out, int max)
 {
+    // Public IDs are persisted in shared links and visited-structure keys; upstream inserted
+    // Nether_Fossil ahead of the End structures.
+    switch (type) {
+    case 20: type = End_City; break;
+    case 21: type = End_Gateway; break;
+    case 22: type = End_Island; break;
+    case 23: type = Trail_Ruins; break;
+    case 24: type = Trial_Chambers; break;
+    case 26: type = Abandoned_Camp; break;
+    default: if (type < 0 || type > 19) return -1;
+    }
     if (g_bedrock) {
         int n = bedrock_structures(type, x0, z0, x1, z1, out, max);
         if (n != -2 && (n >= 0 || type != Desert_Well && type != End_Gateway && type != End_Island)) return n;
