@@ -12,6 +12,7 @@ Minecraft seed mapper for Cloudflare Workers (static assets). Enter a seed, get 
 - **What's new**: the sidebar's **What's new** button lists recent changes from `src/data/changelog.ts`, with a dot when there's something you haven't seen (remembered in `localStorage`). First-time visitors start caught up. When shipping something users will notice, add an entry at the top of that file with a new, unique `id`.
 - **Seed input**: numbers (64-bit signed, both editions) or text (hashed with Java `String.hashCode`, like the game).
 - **Share links**: the address updates with the current map center, zoom, structure and biome filters, and large-biome setting. Use **Copy link** to share the view; opening it restores those settings.
+- **Filters**: search structure and biome names, use the selection shortcuts, and star items to find them with **Favorites only**. Shortcuts affect the full list, not just search results; All available excludes structures unavailable in the generated version. Favorites are stored in this browser only and are not included in share links or seed exports. Clearing biomes removes highlighting.
 
 ## Develop
 ```
