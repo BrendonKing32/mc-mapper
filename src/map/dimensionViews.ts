@@ -13,8 +13,8 @@ export class DimensionViews {
     }
   }
 
-  remember(dimension: Dimension, view: View) {
-    this.views[dimension] = { ...view };
+  remember(dimension: Dimension, view: View | null) {
+    if (view) this.views[dimension] = { ...view };
   }
 
   target(dimension: Dimension, at: { x: number; z: number } | null, sharedView?: View): View | null {

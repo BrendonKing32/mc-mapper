@@ -135,6 +135,8 @@ export class MapView {
   /** The block at the middle of the screen. */
   center() { return { x: Math.floor(this.cx), z: Math.floor(this.cz) }; }
   getView(): View { return this.view; }
+  /** Do not remember the provisional origin while waiting for the initial spawn. */
+  getRememberableView(): View | null { return this.pendingSpawn ? null : this.view; }
 
   goToSpawn() { if (this.spawn) this.goTo(this.spawn.x, this.spawn.z); }
 

@@ -66,7 +66,7 @@ function generate(at: { x: number; z: number } | null = null, sharedView?: { cx:
   const mc = versionsFor(edition).find((v) => v.label === verIn.value)!.mc;
   const { lo, hi } = seedParts(parseSeed(seedIn.value));
   saveNotes();
-  if (generated && shownDim) dimensionViews.remember(shownDim, map.getView());
+  if (generated && shownDim) dimensionViews.remember(shownDim, map.getRememberableView());
   generated = { seed: seedIn.value.trim(), edition, version: verIn.value, large: largeIn.checked };
   dimensionViews.changeWorld(JSON.stringify(generated));
   $('accuracy').hidden = edition !== 'bedrock';

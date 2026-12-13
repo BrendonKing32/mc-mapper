@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapView } from '../src/map/map';
+import { DimensionViews } from '../src/map/dimensionViews';
 
 class MockWorker {
   static instances: MockWorker[] = [];
@@ -33,6 +34,23 @@ function createMap() {
 }
 
 describe('map navigation during generation', () => {
+  it.each([false, true])('restores spawn or an early navigation after rapid dimension switches (navigated=%s)', (navigate) => {
+    const map = createMap();
+    const views = new DimensionViews();
+    views.changeWorld('world');
+    map.setWorld(1, 0, 0);
+    if (navigate) map.goTo(12, -34, 1);
+    views.remember('overworld', map.getRememberableView());
+    map.setWorld(1, 0, 0, false, -1, null, false, views.target('nether', null));
+    MockWorker.instances[0].ready(1, { x: 999, z: 999 });
+    views.remember('nether', map.getRememberableView());
+    map.setWorld(1, 0, 0, false, 0, null, false, views.target('overworld', null));
+    MockWorker.instances[0].ready(3, { x: 100, z: 200 });
+    expect(map.getView()).toEqual(navigate
+      ? { cx: 12, cz: -34, zoom: 1 }
+      : { cx: 100, cz: 200, zoom: 0.25 });
+  });
+
   it('sets restored views immediately and ignores stale worker responses', () => {
     const map = createMap();
     const first = { cx: 100, cz: 200, zoom: 0.5 };
