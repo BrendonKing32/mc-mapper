@@ -2,13 +2,15 @@ import './style.css';
 import { createChangelogSeen } from './changelog';
 import { createFilterFavorites, matchesFilter } from './filterFavorites';
 import { CHANGELOG } from './data/changelog';
-import { StorageError, createSeedStore, structureKey, type Pin, type SavedSeed } from './storage';
-import { BIOMES } from './data/biomes';
+import { PIN_COLORS, StorageError, createSeedStore, structureKey, type Pin, type PinColor, type SavedSeed } from './storage';
+import { BIOMES, biomeName } from './data/biomes';
 import { isStructureAvailable, structureConfidence, STRUCTURES } from './data/structures';
 import { currentVersionLabel, LATEST_GENERATOR, versionsFor, type Edition } from './data/versions';
 import { MapView } from './map/map';
 import { compareStructures, COMPARISON_RADIUS } from './map/compare';
+import { DimensionViews } from './map/dimensionViews';
 import { readSharedMapState, writeSharedMapState } from './map/share';
+import { distance, parseMapCoordinate } from './map/utilities';
 import { parseCoord, toNether, toOverworld } from './portal';
 import { parseSeed, seedParts } from './seed';
 
@@ -55,6 +57,7 @@ fillVersions();
 
 /** Dimension of the world on the map (the select can be changed without regenerating). */
 let shownDim: DimName | null = null;
+const dimensionViews = new DimensionViews();
 function generate(at: { x: number; z: number } | null = null, sharedView?: { cx: number; cz: number; zoom: number }) {
   const edition = edIn.value as Edition;
   if (edition === 'bedrock' && !bedrockAckIn.checked) {
@@ -66,11 +69,14 @@ function generate(at: { x: number; z: number } | null = null, sharedView?: { cx:
   const mc = versionsFor(edition).find((v) => v.label === verIn.value)!.mc;
   const { lo, hi } = seedParts(parseSeed(seedIn.value));
   saveNotes();
+  if (generated && shownDim) dimensionViews.remember(shownDim, map.getRememberableView());
   generated = { seed: seedIn.value.trim(), edition, version: verIn.value, large: largeIn.checked };
+  dimensionViews.changeWorld(JSON.stringify(generated));
   $('accuracy').hidden = edition !== 'bedrock';
   document.body.dataset.edition = edition;
   shownDim = dimName(dimIn.value);
-  map.setWorld(mc, lo, hi, largeIn.checked, DIM_OF[shownDim], at, edition === 'bedrock', sharedView ?? null);
+  const view = dimensionViews.target(shownDim, at, sharedView);
+  map.setWorld(mc, lo, hi, largeIn.checked, DIM_OF[shownDim], null, edition === 'bedrock', view);
   updateStructureFilters(mc);
   updateShareUrl();
   refreshActive();
@@ -287,6 +293,9 @@ importIn.onchange = async () => {
 const pinBtn = $<HTMLButtonElement>('pinBtn');
 const pinTip = $('pinTip');
 const pinsEl = $('pins');
+const routeSelect = $<HTMLSelectElement>('routeSelect');
+let routeOwner: string | null = null;
+let selectedRoute: string | null = null;
 let pinMode = false;
 let selectedPin: string | null = null;
 let pinTipTimer = 0;
@@ -298,8 +307,10 @@ function showPinTip(msg: string, ms = 0) {
   if (msg && ms) pinTipTimer = window.setTimeout(() => showPinTip(''), ms);
 }
 function setPinMode(on: boolean) {
-  if (on && !activeSeed()) { showPinTip('Save this seed to drop pins.', 3000); on = false; }
-  else showPinTip(on ? 'Tap the map to drop a pin · Esc to cancel' : '');
+  const unavailable = on && !activeSeed();
+  if (unavailable) on = false;
+  if (on) map.setMeasureMode(false);
+  showPinTip(unavailable ? 'Save this seed to drop pins.' : on ? 'Tap the map to drop a pin · Esc to cancel' : '', unavailable ? 3000 : 0);
   pinMode = on;
   pinBtn.setAttribute('aria-pressed', String(on));
   map.setPinMode(on);
@@ -328,34 +339,108 @@ function removePin(s: SavedSeed, p: Pin) {
 }
 /** Shows a pin, switching the map to its dimension first if needed. */
 function goToPin(p: Pin) {
-  setSideOpen(false);
   if (shownDim !== p.dimension) {
     dimIn.value = p.dimension;
     updateDimStyling();
-    generate({ x: p.x, z: p.z });
+    if (!generate({ x: p.x, z: p.z })) return;
   } else map.goTo(p.x, p.z);
+  setSideOpen(false);
   map.selectPin(p.id);
 }
 function renderPins(s: SavedSeed | null) {
   $('pinsHint').hidden = !!s;
   $('pinsPanel').hidden = !s;
   pinsEl.innerHTML = '';
-  if (!s) return;
+  if (routeOwner !== s?.id) { routeOwner = s?.id ?? null; selectedRoute = null; }
+  if (!s) { map.setRoute([]); return; }
+  if (!s.routes.some((r) => r.id === selectedRoute)) selectedRoute = s.routes[0]?.id ?? null;
+  const route = s.routes.find((r) => r.id === selectedRoute);
+  routeSelect.replaceChildren();
+  if (!s.routes.length) routeSelect.add(new Option('No routes yet', ''));
+  for (const r of s.routes) routeSelect.add(new Option(`${r.name} · ${DIM_LABEL[r.dimension]}`, r.id));
+  routeSelect.value = selectedRoute ?? '';
+  $<HTMLButtonElement>('deleteRoute').disabled = !route;
+  const byId = new Map(s.pins.map((p) => [p.id, p]));
+  const routePins = route?.pinIds.map((id) => byId.get(id)).filter((p): p is Pin => !!p) ?? [];
+  map.setRoute(route?.dimension === shownDim ? routePins : []);
+  const routeList = $('routePins');
+  routeList.replaceChildren();
+  if (route && !routePins.length) routeList.innerHTML = '<li class="empty">Add pins from the list above</li>';
+  routePins.forEach((p, index) => {
+    const li = document.createElement('li');
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const name = document.createElement('b');
+    name.textContent = `${index + 1}. ${p.name}`;
+    meta.append(name);
+    li.append(meta);
+    for (const [label, title, action] of [
+      ['↑', 'Move up', () => { const ids = [...route!.pinIds]; [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; seeds.setRoutePins(s.id, route!.id, ids); }],
+      ['↓', 'Move down', () => { const ids = [...route!.pinIds]; [ids[index], ids[index + 1]] = [ids[index + 1], ids[index]]; seeds.setRoutePins(s.id, route!.id, ids); }],
+      ['✕', 'Remove from route', () => seeds.setRoutePins(s.id, route!.id, route!.pinIds.filter((id) => id !== p.id))],
+    ] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.textContent = label; btn.title = `${title}: ${p.name}`; btn.setAttribute('aria-label', btn.title);
+      btn.disabled = (label === '↑' && index === 0) || (label === '↓' && index === routePins.length - 1);
+      btn.onclick = () => attempt(action);
+      li.append(btn);
+    }
+    routeList.append(li);
+  });
   if (!s.pins.length) pinsEl.innerHTML = '<li class="empty">No pins yet</li>';
   // pins in the dimension on the map first
   const pins = [...s.pins].sort((a, b) => Number(b.dimension === shownDim) - Number(a.dimension === shownDim));
   for (const p of pins) {
     const li = document.createElement('li');
-    li.innerHTML = `<div class="meta"><b></b><small></small></div><button title="Rename">✎</button><button title="Remove">✕</button>`;
-    li.querySelector('b')!.textContent = `📍 ${p.name}`;
+    li.innerHTML = `<div class="meta"><b></b><small></small></div>`;
+    li.querySelector('b')!.textContent = p.name;
     li.querySelector('small')!.textContent = `X ${p.x}, Z ${p.z}${p.dimension === shownDim ? '' : ` · ${DIM_LABEL[p.dimension]}`}`;
     li.onclick = () => goToPin(p);
-    const [ren, del] = li.querySelectorAll('button');
-    ren.onclick = (e) => { e.stopPropagation(); renamePin(s, p); };
-    del.onclick = (e) => { e.stopPropagation(); removePin(s, p); };
+    const color = document.createElement('select');
+    color.className = 'pinColor'; color.setAttribute('aria-label', `Color for ${p.name}`); color.title = `Color for ${p.name}`;
+    const colorNames = ['Pink', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple'];
+    PIN_COLORS.forEach((value, i) => color.add(new Option(colorNames[i], value)));
+    color.value = p.color; color.style.backgroundColor = p.color;
+    color.onclick = (e) => e.stopPropagation();
+    color.onchange = () => attempt(() => seeds.setPinColor(s.id, p.id, color.value as PinColor));
+    li.append(color);
+    const addButton = (text: string, title: string, fn: () => void) => {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.textContent = text; btn.title = `${title}: ${p.name}`; btn.setAttribute('aria-label', btn.title);
+      btn.onclick = (e) => { e.stopPropagation(); fn(); };
+      li.append(btn);
+      return btn;
+    };
+    const add = addButton('+', 'Add to selected route', () => {
+      if (route) attempt(() => seeds.setRoutePins(s.id, route.id, [...route.pinIds, p.id]));
+    });
+    add.disabled = !route || route.dimension !== p.dimension || route.pinIds.includes(p.id);
+    addButton('Copy', 'Copy coordinates', async () => {
+      try {
+        await navigator.clipboard.writeText(`${p.x} ${p.z}`);
+        $('pinStatus').textContent = `Coordinates copied for ${p.name}.`;
+      } catch {
+        $('pinStatus').textContent = `Copy failed. Coordinates: X ${p.x}, Z ${p.z}.`;
+      }
+    }).className = 'routeAction';
+    addButton('✎', 'Rename', () => renamePin(s, p));
+    addButton('✕', 'Remove', () => removePin(s, p));
     pinsEl.append(li);
   }
 }
+routeSelect.onchange = () => { selectedRoute = routeSelect.value || null; renderPins(activeSeed()); };
+$('newRoute').onclick = () => {
+  const s = activeSeed();
+  if (!s || !shownDim) return;
+  const name = prompt(`Name this ${DIM_LABEL[shownDim]} route`, 'Route');
+  if (name === null) return;
+  attempt(() => { selectedRoute = seeds.addRoute(s.id, name, shownDim!).id; });
+};
+$('deleteRoute').onclick = () => {
+  const s = activeSeed(), route = s?.routes.find((r) => r.id === selectedRoute);
+  if (s && route && confirm(`Delete route "${route.name}"? Pins will be kept.`))
+    attempt(() => seeds.removeRoute(s.id, route.id));
+};
 
 // --- nether portal calculator ---
 const owX = $<HTMLInputElement>('owX'), owZ = $<HTMLInputElement>('owZ');
@@ -639,7 +724,7 @@ function setSideOpen(open: boolean) {
 openBtn.onclick = () => setSideOpen(true);
 $('closeSide').onclick = () => setSideOpen(false);
 $('scrim').onclick = () => setSideOpen(false);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setSideOpen(false); if (pinMode) setPinMode(false); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setSideOpen(false); if (pinMode) setPinMode(false); map.setMeasureMode(false); } });
 
 // --- what's new ---
 const changelog = createChangelogSeen(CHANGELOG, seeds.list().length > 0);
@@ -762,13 +847,56 @@ function portalPick(key: string, f: { x: number; z: number }, from: 'overworld' 
 }
 $('goto').onsubmit = (e) => {
   e.preventDefault();
-  const x = parseInt($<HTMLInputElement>('gx').value), z = parseInt($<HTMLInputElement>('gz').value);
-  if (!isNaN(x) && !isNaN(z)) map.goTo(x, z);
+  const x = parseMapCoordinate($<HTMLInputElement>('gx').value), z = parseMapCoordinate($<HTMLInputElement>('gz').value);
+  if (x === null || z === null) {
+    $('gotoError').textContent = 'Enter X and Z within ±30,000,000.';
+    return;
+  }
+  $('gotoError').textContent = '';
+  map.goTo(x, z);
 };
 $('spawn').onclick = () => map.goToSpawn();
 $('zoomIn').onclick = () => map.zoomBy(2);
 $('zoomOut').onclick = () => map.zoomBy(0.5);
 map.onViewChange = updateShareUrl;
+
+// --- map utilities ---
+const chunkBorders = $<HTMLInputElement>('chunkBorders'), gridOverlay = $<HTMLInputElement>('gridOverlay');
+chunkBorders.onchange = gridOverlay.onchange = () => {
+  map.setOverlays(chunkBorders.checked, gridOverlay.checked);
+};
+map.onScale = (blocks, pixels, chunksVisible) => {
+  $('scaleLabel').textContent = `${blocks.toLocaleString()} blocks`;
+  $('scaleBar').style.width = `${pixels}px`;
+  $('chunkHint').hidden = !chunkBorders.checked || chunksVisible;
+};
+const measureBtn = $<HTMLButtonElement>('measure');
+measureBtn.onclick = () => {
+  const on = measureBtn.getAttribute('aria-pressed') !== 'true';
+  if (on) { setPinMode(false); setSideOpen(false); }
+  map.setMeasureMode(on);
+};
+$('clearMeasure').onclick = () => map.clearMeasurement();
+map.onMeasure = (points, measuring) => {
+  measureBtn.setAttribute('aria-pressed', String(measuring));
+  measureBtn.textContent = measuring ? 'Cancel measuring' : 'Measure distance';
+  const [a, b] = points;
+  $('measureInfo').textContent = b
+    ? `X ${a.x}, Z ${a.z} to X ${b.x}, Z ${b.z}: ${distance(a, b).toLocaleString(undefined, { maximumFractionDigits: 2 })} blocks horizontally.`
+    : measuring ? (a ? `Start: X ${a.x}, Z ${a.z}. Select an end point.` : 'Select the first point on the map.')
+      : 'Measure horizontal distance by selecting two map points.';
+  showPinTip(measuring ? (a ? 'Select the end point · Esc to cancel' : 'Select the first point · Esc to cancel')
+    : b ? $('measureInfo').textContent! : '');
+};
+const counts = $<HTMLDetailsElement>('counts');
+counts.ontoggle = () => map.setStatsEnabled(counts.open);
+map.onStats = (biomes, missing, structures, state) => {
+  const biomeList = [...biomes].sort((a, b) => b[1] - a[1]).map(([id, n]) => `${biomeName(id)}: ${n}`).join(' · ');
+  const structureList = [...structures].sort((a, b) => b[1] - a[1]).map(([type, n]) => `${STRUCTURES.find((s) => s.type === type)?.name ?? `Type ${type}`}: ${n}`).join(' · ');
+  const biomeText = biomeList || 'No loaded samples';
+  const structureText = state === 'loading' ? 'Loading…' : state === 'unavailable' ? 'Unavailable; generate a world or zoom in.' : structureList || 'None';
+  $('countResults').textContent = `Biome samples${missing ? ` (${missing} samples still loading)` : ''}: ${biomeText}. Structures: ${structureText}.`;
+};
 
 function updateShareUrl() {
   if (!generated) return;

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { KEY, LEGACY_KEY, MAX_NOTES, MAX_PIN_NAME, MAX_TAGS, MAX_TAG_LENGTH, StorageError, createSeedStore, structureKey } from '../src/storage';
+import { KEY, LEGACY_KEY, MAX_NOTES, MAX_PIN_NAME, MAX_TAGS, MAX_TAG_LENGTH, PIN_COLORS, StorageError, createSeedStore, structureKey } from '../src/storage';
 
 class MemoryStorage implements Storage {
   map = new Map<string, string>();
@@ -124,6 +124,60 @@ describe('seed store', () => {
     mem.setItem(KEY, JSON.stringify([{ id: 'y', seed: '1', version: '1.20',
       pins: [ok, ok, null, { id: 'q', x: '3', z: 4 }, { id: 'r', x: 4e7, z: 0 }, { x: 1, z: 1 }] }]));
     expect(createSeedStore(mem).list()[0].pins).toMatchObject([{ id: 'p', name: 'ok', x: 3, z: 4, dimension: 'overworld' }]);
+  });
+
+  it('persists colored pins and ordered routes, including across export and import', () => {
+    const src = createSeedStore(mem);
+    const a = src.add(seed);
+    const first = src.addPin(a.id, { name: 'First', x: 1, z: 2, dimension: 'overworld' });
+    const second = src.addPin(a.id, { name: 'Second', x: 3, z: 4, dimension: 'overworld' });
+    const other = src.addPin(a.id, { name: 'Nether', x: 0, z: 0, dimension: 'nether' });
+    const route = src.addRoute(a.id, 'Trip', 'overworld');
+    src.setPinColor(a.id, first.id, PIN_COLORS[3]);
+    src.setRoutePins(a.id, route.id, [second.id, first.id]);
+    src.setTags(a.id, ['Travel']);
+    src.setRating(a.id, 5);
+    expect(() => src.setRoutePins(a.id, route.id, [first.id, first.id])).toThrow(StorageError);
+    expect(() => src.setRoutePins(a.id, route.id, [other.id])).toThrow(StorageError);
+    const dst = createSeedStore(new MemoryStorage());
+    dst.importJson(src.exportJson());
+    expect(dst.list()[0].pins[0].color).toBe(PIN_COLORS[3]);
+    expect(dst.list()[0].routes[0]).toMatchObject({ name: 'Trip', dimension: 'overworld', pinIds: [second.id, first.id] });
+    expect(dst.list()[0]).toMatchObject({ tags: ['Travel'], rating: 5 });
+    dst.setRating(a.id, 4);
+    dst.setTags(a.id, ['Explored']);
+    expect(dst.list()[0].routes[0].pinIds).toEqual([second.id, first.id]);
+    expect(dst.list()[0].pins[0].color).toBe(PIN_COLORS[3]);
+    dst.removePin(a.id, second.id);
+    expect(dst.list()[0].routes[0].pinIds).toEqual([first.id]);
+    expect(dst.list()[0]).toMatchObject({ tags: ['Explored'], rating: 4 });
+    dst.removeRoute(a.id, route.id);
+    expect(dst.list()[0].pins).toHaveLength(2);
+  });
+
+  it('normalizes old pins and malformed route references', () => {
+    mem.setItem(KEY, JSON.stringify([{ id: 'old', seed: '1', version: '1.20',
+      pins: [{ id: 'p', x: 1, z: 2 }, { id: 'n', x: 3, z: 4, dimension: 'nether', color: 'invalid' }],
+      routes: [{ id: 'r', name: 'Trip', pinIds: ['p', 'p', 'n', 'missing'] }, { id: 'r' }, null] }]));
+    const result = createSeedStore(mem).list()[0];
+    expect(result.pins.map((p) => p.color)).toEqual([PIN_COLORS[0], PIN_COLORS[0]]);
+    expect(result.routes).toHaveLength(1);
+    expect(result.routes[0].pinIds).toEqual(['p']);
+  });
+
+  it('keeps pins at the same coordinates independent across dimensions', () => {
+    const store = createSeedStore(mem);
+    const saved = store.add(seed);
+    const overworld = store.addPin(saved.id, { name: 'Overworld', x: 10, z: -20, dimension: 'overworld' });
+    const nether = store.addPin(saved.id, { name: 'Nether', x: 10, z: -20, dimension: 'nether' });
+    const end = store.addPin(saved.id, { name: 'End', x: 10, z: -20, dimension: 'end' });
+    store.removePin(saved.id, nether.id);
+    const imported = createSeedStore(new MemoryStorage());
+    imported.importJson(store.exportJson());
+    expect(imported.list()[0].pins).toMatchObject([
+      { id: overworld.id, dimension: 'overworld' },
+      { id: end.id, dimension: 'end' },
+    ]);
   });
 
   it('drops malformed visited entries', () => {
