@@ -1,5 +1,6 @@
 import './style.css';
 import { createChangelogSeen } from './changelog';
+import { createFilterFavorites, matchesFilter } from './filterFavorites';
 import { CHANGELOG } from './data/changelog';
 import { StorageError, createSeedStore, structureKey, type Pin, type SavedSeed } from './storage';
 import { BIOMES } from './data/biomes';
@@ -344,9 +345,11 @@ const structOn = initialShare.structures ?? new Set(STRUCTURES.filter((s) => DEF
 const structEls: Record<DimName, HTMLElement> = { overworld: $('structsOverworld'), nether: $('structsNether'), end: $('structsEnd') };
 const dimNameOf = (d: -1 | 0 | 1 | undefined): DimName => (d === -1 ? 'nether' : d === 1 ? 'end' : 'overworld');
 const structRows = STRUCTURES.map((s) => {
+  const row = document.createElement('div');
+  row.className = 'filterRow';
   const l = document.createElement('label');
   l.className = 'opt';
-  l.dataset.dim = String(s.dim ?? 0);
+  row.dataset.dim = String(s.dim ?? 0);
   if (s.bedrockApprox) l.dataset.approx = '';
   l.innerHTML = `<input type="checkbox"><i style="background:${s.color}"></i><span></span>`;
   l.querySelector('span')!.textContent = `${s.icon} ${s.name}`;
@@ -355,8 +358,9 @@ const structRows = STRUCTURES.map((s) => {
     map.setStructures(availableStructureTypes());
     updateShareUrl();
   };
-  structEls[dimNameOf(s.dim)].append(l);
-  return l;
+  row.append(l);
+  structEls[dimNameOf(s.dim)].append(row);
+  return row;
 });
 let structureMc = versionsFor(edIn.value as Edition).find((v) => v.label === verIn.value)!.mc;
 function availableStructureTypes() {
@@ -370,7 +374,6 @@ function updateStructureFilters(mc: number) {
     const available = isStructureAvailable(s, mc);
     input.disabled = !available;
     input.checked = available && structOn.has(s.type);
-    row.querySelector('span')!.textContent = `${s.icon} ${s.name}`;
     row.title = available ? '' : `${s.name} is unavailable in the selected generator version.`;
   }
   map.setStructures(availableStructureTypes());
@@ -378,33 +381,91 @@ function updateStructureFilters(mc: number) {
 updateStructureFilters(structureMc);
 
 const biomeOn = initialShare.biomes ?? new Set<number>();
-const biomeEl = $('biomes');
+const surfaceBiomes = BIOMES.filter((b) => !b.underground);
 const biomeEls: Record<DimName, HTMLElement> = { overworld: $('biomesOverworld'), nether: $('biomesNether'), end: $('biomesEnd') };
-const biomeRows = BIOMES.filter((b) => !b.underground).map((b) => {
+const biomeRows = surfaceBiomes.map((b) => {
+  const row = document.createElement('div');
+  row.className = 'filterRow';
   const l = document.createElement('label');
   l.className = 'opt';
-  l.dataset.name = b.name.toLowerCase();
-  l.dataset.dim = String(b.dim);
+  row.dataset.dim = String(b.dim);
   l.innerHTML = `<input type="checkbox" ${biomeOn.has(b.id) ? 'checked' : ''}><i style="background:rgb(${b.color})"></i>${b.name}`;
   l.querySelector('input')!.onchange = (e) => {
     (e.target as HTMLInputElement).checked ? biomeOn.add(b.id) : biomeOn.delete(b.id);
     map.setBiomeFilter(new Set(biomeOn));
     updateShareUrl();
   };
-  biomeEls[dimNameOf(b.dim)].append(l);
-  return l;
+  row.append(l);
+  biomeEls[dimNameOf(b.dim)].append(row);
+  return row;
 });
 map.setBiomeFilter(new Set(biomeOn));
-$<HTMLInputElement>('biomeSearch').oninput = (e) => {
-  const q = (e.target as HTMLInputElement).value.toLowerCase();
-  for (const r of biomeRows) r.hidden = !r.dataset.name!.includes(q);
-};
-$('biomeClear').onclick = () => {
-  biomeOn.clear();
-  biomeEl.querySelectorAll('input').forEach((i) => (i.checked = false));
-  map.setBiomeFilter(new Set());
+
+function filterList(prefix: 'struct' | 'biome', items: { id: number; name: string; row: HTMLElement }[]) {
+  let storage: Storage | null = null;
+  try { storage = localStorage; } catch { /* reported by the favorites store */ }
+  const store = createFilterFavorites(storage, `mc-mapper:${prefix}-favorites:v1`, new Set(items.map((item) => item.id)));
+  const status = $(`${prefix}FavoritesStatus`);
+  const search = $<HTMLInputElement>(`${prefix}Search`);
+  const only = $<HTMLInputElement>(`${prefix}FavoritesOnly`);
+  let favorites = new Set<number>();
+  let available = true;
+  const showError = (error: unknown) => {
+    status.textContent = error instanceof Error ? error.message : 'Could not access filter favorites.';
+    status.hidden = false;
+  };
+  try { favorites = store.read(); } catch (error) { available = false; showError(error); }
+  const refresh = () => {
+    for (const item of items) {
+      const favorite = favorites.has(item.id);
+      item.row.hidden = !matchesFilter(item.name, search.value, favorite, only.checked);
+      const button = item.row.querySelector<HTMLButtonElement>('.favorite')!;
+      button.textContent = favorite ? '★' : '☆';
+      button.setAttribute('aria-pressed', String(favorite));
+      button.setAttribute('aria-label', `${favorite ? 'Remove' : 'Add'} ${item.name} ${favorite ? 'from' : 'to'} favorites`);
+    }
+  };
+  for (const item of items) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'favorite';
+    button.disabled = !available;
+    button.onclick = () => {
+      const next = new Set(favorites);
+      if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
+      try {
+        store.write(next);
+        favorites = next;
+        status.hidden = true;
+        refresh();
+      } catch (error) { showError(error); }
+    };
+    item.row.append(button);
+  }
+  search.oninput = only.onchange = refresh;
+  refresh();
+}
+filterList('struct', STRUCTURES.map((s, i) => ({ id: s.type, name: s.name, row: structRows[i] })));
+filterList('biome', surfaceBiomes.map((b, i) => ({ id: b.id, name: b.name, row: biomeRows[i] })));
+
+function setStructures(ids: Iterable<number>) {
+  structOn.clear();
+  for (const id of ids) structOn.add(id);
+  updateStructureFilters(structureMc);
   updateShareUrl();
-};
+}
+$('structDefault').onclick = () => setStructures(STRUCTURES.filter((s) => DEFAULT_ON_KEYS.has(s.key)).map((s) => s.type));
+$('structAll').onclick = () => setStructures(STRUCTURES.filter((s) => isStructureAvailable(s, structureMc)).map((s) => s.type));
+$('structClear').onclick = () => setStructures([]);
+function setBiomes(ids: Iterable<number>) {
+  biomeOn.clear();
+  for (const id of ids) biomeOn.add(id);
+  surfaceBiomes.forEach((b, i) => { biomeRows[i].querySelector('input')!.checked = biomeOn.has(b.id); });
+  map.setBiomeFilter(new Set(biomeOn));
+  updateShareUrl();
+}
+$('biomeAll').onclick = () => setBiomes(surfaceBiomes.map((b) => b.id));
+$('biomeClear').onclick = () => setBiomes([]);
 
 function updateDimStyling() {
   const dim = String(DIM_OF[dimName(dimIn.value)]);

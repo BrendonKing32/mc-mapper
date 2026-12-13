@@ -56,13 +56,19 @@
     </details>
     <details open><summary>Structures</summary>
       <label class="check"><input type="checkbox" id="hideVisited" /> Hide visited</label>
+      <div class="row filterActions"><button type="button" id="structDefault" class="alt">Default</button><button type="button" id="structAll" class="alt">All available</button><button type="button" id="structClear" class="alt">Clear</button></div>
+      <input id="structSearch" type="search" placeholder="Search structures" aria-label="Search structures" />
+      <label class="check"><input type="checkbox" id="structFavoritesOnly" /> Favorites only</label>
+      <p id="structFavoritesStatus" class="note error" role="status" hidden></p>
       <div class="filterGroup"><h4>Overworld</h4><div id="structsOverworld"></div></div>
       <div class="filterGroup"><h4>Nether</h4><div id="structsNether"></div></div>
       <div class="filterGroup"><h4>End</h4><div id="structsEnd"></div></div>
     </details>
     <details><summary>Biome filter</summary>
-      <div class="row"><button type="button" id="biomeClear" class="alt">Clear</button></div>
-      <input id="biomeSearch" placeholder="search biomes" />
+      <div class="row filterActions"><button type="button" id="biomeAll" class="alt">All</button><button type="button" id="biomeClear" class="alt">Clear</button></div>
+      <input id="biomeSearch" type="search" placeholder="Search biomes" aria-label="Search biomes" />
+      <label class="check"><input type="checkbox" id="biomeFavoritesOnly" /> Favorites only</label>
+      <p id="biomeFavoritesStatus" class="note error" role="status" hidden></p>
       <div id="biomes">
         <div class="filterGroup"><h4>Overworld</h4><div id="biomesOverworld"></div></div>
         <div class="filterGroup"><h4>Nether</h4><div id="biomesNether"></div></div>
