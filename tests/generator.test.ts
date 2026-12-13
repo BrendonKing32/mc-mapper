@@ -9,6 +9,7 @@ type GeneratorExports = {
   mc_init(mc: number, lo: number, hi: number, large: number, dim: number, bedrock: number): void;
   mc_biomes(x: number, z: number, w: number, h: number, scale: number): number;
   mc_biome_at(x: number, z: number): number;
+  mc_biome_at_y(x: number, y: number, z: number): number;
   mc_structures(type: number, x0: number, z0: number, x1: number, z1: number, out: number, max: number): number;
   mc_malloc(n: number): number;
   mc_free(p: number): void;
@@ -24,7 +25,7 @@ describe('updated biome generator', () => {
   it('matches the independently game-report-derived 1.21.5+ climate entries', () => {
     // Reference: Zes-MinKey-Young/cubiomes@ca9fcb4, tables/btree215.h (Cubitect/cubiomes#162).
     // Compare all leaf entries, independent of how each implementation orders the search tree.
-    const text = readFileSync(new URL('../vendor/cubiomes/tables/btree21_5.h', import.meta.url), 'utf8')
+    const text = readFileSync(new URL('../vendor/cubiomes/tables/btree215.h', import.meta.url), 'utf8')
       .replace(/\/\/[^\n]*/g, '');
     const params = [...text.matchAll(/\{\s*(-?\d+)\s*,\s*(-?\d+)\s*\}/g)]
       .map((m) => [Number(m[1]), Number(m[2])]);
@@ -61,6 +62,40 @@ describe('updated biome generator', () => {
     }
   });
 
+  it('uses the 26.3 Dappled Forest biome data, not the 26.2 tree', () => {
+    const seed = BigInt.asUintN(64, -3829811542736183482n);
+    const lo = Number(seed & 0xffffffffn), hi = Number(seed >> 32n);
+    ex.mc_init(39, lo, hi, 0, 0, 0);
+    expect(ex.mc_biome_at(68148, 80990)).not.toBe(188);
+    ex.mc_init(40, lo, hi, 0, 0, 0);
+    expect(ex.mc_biome_at(68148, 80990)).toBe(188);
+  });
+
+  it('generates sulfur caves starting in 26.2', () => {
+    const seed = BigInt.asUintN(64, -3829811542736183482n);
+    const lo = Number(seed & 0xffffffffn), hi = Number(seed >> 32n);
+    ex.mc_init(38, lo, hi, 0, 0, 0);
+    expect(ex.mc_biome_at_y(-3328, -48, -4096)).not.toBe(187);
+    ex.mc_init(39, lo, hi, 0, 0, 0);
+    expect(ex.mc_biome_at_y(-3328, -48, -4096)).toBe(187);
+  });
+
+  it.each([40, 41])('finds versioned Abandoned Camp placements for generator %i', (mc) => {
+    const seed = BigInt.asUintN(64, -3829811542736183482n);
+    const lo = Number(seed & 0xffffffffn), hi = Number(seed >> 32n);
+    const out = ex.mc_malloc(4096 * 8);
+    try {
+      ex.mc_init(39, lo, hi, 0, 0, 0);
+      expect(ex.mc_structures(26, 224, -384, 224, -384, out, 1)).toBe(-1);
+      ex.mc_init(mc, lo, hi, 0, 0, 0);
+      const n = ex.mc_structures(26, 224, -384, 224, -384, out, 1);
+      expect(n).toBe(1);
+      expect([...new Int32Array(ex.memory.buffer, out, n * 2)]).toEqual([224, -384]);
+    } finally {
+      ex.mc_free(out);
+    }
+  });
+
   it.each([0, 1])('renders the new tile data consistently with point sampling (large=%i)', (large) => {
     ex.mc_init(LATEST_GENERATOR.mc, 0x89abcdef, 0xfedcba98, large, 0, 0);
     const ptr = ex.mc_biomes(-3200, -3520, 8, 8, 1);
@@ -81,6 +116,7 @@ describe('legacy generation', () => {
     [10, 0, 'cf2a7f2ce4da3a053b143fa302a3d546322eb7e9745e02654648c08a19e38ea5'],
     [10, -1, '710468d5807e336c489a1e2739b42a69db19c87429e7d3060d0002ad4c97bc89'],
     [10, 1, '5f8eb77757b844a2310754d483d41d5f05150dbff2bc00504e11c437efe3b2cc'],
+    ...[36, 37, 38].map((mc) => [mc, 0, 'f6a1544b77e64069593a46f8029c5d8f8d62dacf8831aa89324a036e21f2850d']),
     ...[22, 25, 26, 27, 28].map((mc) => [mc, 0, 'f6a1544b77e64069593a46f8029c5d8f8d62dacf8831aa89324a036e21f2850d']),
     [28, -1, 'b47fe7ff489610c69814f3b71b8881011832bf8f742ac9052c2ba8a4d236df6a'],
     [28, 1, '8cefd42c2068eaea2a854459ac7b8119eded60b1a124840b9a17cb782d9ce9b2'],

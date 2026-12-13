@@ -14,6 +14,7 @@ export const STRUCTURES: StructureDef[] = [
   { type: 13, key: 'ancient_city', name: 'Ancient City', icon: '💀', color: '#1a5260', minMc: 23 },
   { type: 24, key: 'trial_chambers', name: 'Trial Chambers', icon: '⚔️', color: '#b8742a', minMc: 26 },
   { type: 23, key: 'trail_ruins', name: 'Trail Ruins', icon: '🏺', color: '#9a7b4f', minMc: 25 },
+  { type: 26, key: 'abandoned_camp', name: 'Abandoned Camp', icon: '⛺', color: '#a76b3f', minMc: 40 },
   { type: 1, key: 'desert_pyramid', name: 'Desert Pyramid', icon: '🔺', color: '#d9b64a' },
   { type: 2, key: 'jungle_temple', name: 'Jungle Temple', icon: '🛕', color: '#3d8a3d' },
   { type: 3, key: 'swamp_hut', name: 'Swamp Hut', icon: '🧙', color: '#4d6b3a' },

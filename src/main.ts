@@ -4,7 +4,7 @@ import { CHANGELOG } from './data/changelog';
 import { StorageError, createSeedStore, structureKey, type Pin, type SavedSeed } from './storage';
 import { BIOMES } from './data/biomes';
 import { isStructureAvailable, STRUCTURES } from './data/structures';
-import { currentVersionLabel, LATEST_GENERATOR, versionsFor, type Edition } from './data/versions';
+import { BEDROCK_APPROX_GENERATOR, currentVersionLabel, LATEST_GENERATOR, versionsFor, type Edition } from './data/versions';
 import { MapView } from './map/map';
 import { readSharedMapState, writeSharedMapState } from './map/share';
 import { parseCoord, toNether, toOverworld } from './portal';
@@ -24,15 +24,20 @@ const dimName = (d: unknown): DimName => (d === 'nether' || d === 'end' ? d : 'o
 
 function updateVersionNote() {
   const vs = versionsFor(edIn.value as Edition);
-  const versionNote = vs.find((v) => v.label === verIn.value)?.approximate
-    ? `This release uses the closest available generator (Java ${LATEST_GENERATOR.label}); newer biomes and structures are not supported.`
+  const selected = vs.find((v) => v.label === verIn.value);
+  const approximateGenerator = edIn.value === 'bedrock' ? BEDROCK_APPROX_GENERATOR : LATEST_GENERATOR;
+  const versionNote = selected?.approximate
+    ? `This release uses the closest available generator (Java ${approximateGenerator.label}); newer biomes and structures are not supported.`
+    : '';
+  const javaNote = edIn.value === 'java'
+    ? "Java maps use Cubiomes' generator model; terrain-dependent biome and structure details can differ from in-game."
     : '';
   const bedrockNote = edIn.value === 'bedrock'
     ? "Bedrock Overworld biomes use Java generation; structures use Bedrock's own placement. Spawn, strongholds and ones marked ≈ are approximate, as are Nether and End biomes."
     : '';
   const note = $('note');
-  note.textContent = [versionNote, bedrockNote].filter(Boolean).join(' ');
-  note.hidden = !versionNote && !bedrockNote;
+  note.textContent = [versionNote, javaNote, bedrockNote].filter(Boolean).join(' ');
+  note.hidden = !versionNote && !javaNote && !bedrockNote;
 }
 
 function fillVersions(selected?: string) {

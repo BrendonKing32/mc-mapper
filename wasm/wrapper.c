@@ -44,9 +44,14 @@ int *mc_biomes(int x, int z, int w, int h, int scale)
     return cache;
 }
 
+int mc_biome_at_y(int x, int y, int z)
+{
+    return getBiomeAt(&g, 1, x, y, z);
+}
+
 int mc_biome_at(int x, int z)
 {
-    return getBiomeAt(&g, 1, x, sample_y(), z);
+    return mc_biome_at_y(x, sample_y(), z);
 }
 
 // --- Bedrock structure placement ---

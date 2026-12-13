@@ -19,6 +19,7 @@ describe('structure version availability', () => {
     const bastion = STRUCTURES.find((s) => s.key === 'bastion')!;
     const trailRuins = STRUCTURES.find((s) => s.key === 'trail_ruins')!;
     const trialChambers = STRUCTURES.find((s) => s.key === 'trial_chambers')!;
+    const abandonedCamp = STRUCTURES.find((s) => s.key === 'abandoned_camp')!;
 
     expect(isStructureAvailable(monument, 10)).toBe(false);
     expect(isStructureAvailable(monument, 11)).toBe(true);
@@ -42,6 +43,8 @@ describe('structure version availability', () => {
     expect(isStructureAvailable(trailRuins, 25)).toBe(true);
     expect(isStructureAvailable(trialChambers, 25)).toBe(false);
     expect(isStructureAvailable(trialChambers, 26)).toBe(true);
+    expect(isStructureAvailable(abandonedCamp, 39)).toBe(false);
+    expect(isStructureAvailable(abandonedCamp, 40)).toBe(true);
   });
 
   it('keeps structures without an introduction limit available', () => {

@@ -32,7 +32,8 @@ const raw: [number, string, string][] = [
   [177, 'Meadow', '#60a445'], [178, 'Grove', '#88bb67'], [179, 'Snowy Slopes', '#c4d8e8'],
   [180, 'Jagged Peaks', '#dcdcc8'], [181, 'Frozen Peaks', '#b0b3ce'], [182, 'Stony Peaks', '#7b8f74'],
   [183, 'Deep Dark', '#0a2230'], [184, 'Mangrove Swamp', '#67352b'], [185, 'Cherry Grove', '#f5a3c7'],
-  [186, 'Pale Garden', '#b8bfb2'],
+  [186, 'Pale Garden', '#b8bfb2'], [187, 'Sulfur Caves', '#c8d232'],
+  [188, 'Dappled Forest', '#eb9234'], [189, 'Ice Caves', '#37c5c8'],
   // Nether
   [8, 'Nether Wastes', '#572526'], [170, 'Soul Sand Valley', '#4d3a2e'], [171, 'Crimson Forest', '#981a11'],
   [172, 'Warped Forest', '#49907b'], [173, 'Basalt Deltas', '#645f63'],
@@ -46,7 +47,7 @@ const hex = (h: string): [number, number, number] =>
 
 const NETHER_IDS = new Set([8, 170, 171, 172, 173]);
 const END_IDS = new Set([9, 40, 41, 42, 43]);
-const UNDERGROUND_IDS = new Set([174, 175, 183]); // dripstone caves, lush caves, deep dark
+const UNDERGROUND_IDS = new Set([174, 175, 183, 187, 189]); // cave biomes; the map shows surface only
 const dimOf = (id: number): -1 | 0 | 1 => (NETHER_IDS.has(id) ? -1 : END_IDS.has(id) ? 1 : 0);
 export const BIOMES: Biome[] = raw.map(([id, name, c]) => ({ id, name, color: hex(c), dim: dimOf(id), underground: UNDERGROUND_IDS.has(id) }));
 export const BIOME_BY_ID = new Map(BIOMES.map((b) => [b.id, b]));
