@@ -15,6 +15,15 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
   },
   {
+    id: '2026-12-12-dimension-views',
+    date: '2026-12-12',
+    title: 'Dimension navigation',
+    items: [
+      'The map remembers its center and zoom separately in the Overworld, Nether and End while the page is open.',
+      'Pin and portal jumps still take you directly to their destination.',
+    ],
+  },
+  {
     id: '2026-12-12-searchable-filters',
     date: '2026-12-12',
     title: 'Searchable filters and favorites',

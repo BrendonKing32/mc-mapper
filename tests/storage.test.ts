@@ -165,6 +165,21 @@ describe('seed store', () => {
     expect(result.routes[0].pinIds).toEqual(['p']);
   });
 
+  it('keeps pins at the same coordinates independent across dimensions', () => {
+    const store = createSeedStore(mem);
+    const saved = store.add(seed);
+    const overworld = store.addPin(saved.id, { name: 'Overworld', x: 10, z: -20, dimension: 'overworld' });
+    const nether = store.addPin(saved.id, { name: 'Nether', x: 10, z: -20, dimension: 'nether' });
+    const end = store.addPin(saved.id, { name: 'End', x: 10, z: -20, dimension: 'end' });
+    store.removePin(saved.id, nether.id);
+    const imported = createSeedStore(new MemoryStorage());
+    imported.importJson(store.exportJson());
+    expect(imported.list()[0].pins).toMatchObject([
+      { id: overworld.id, dimension: 'overworld' },
+      { id: end.id, dimension: 'end' },
+    ]);
+  });
+
   it('drops malformed visited entries', () => {
     mem.setItem(KEY, JSON.stringify([{ id: 'y', seed: '1', version: '1.20', visited: ['5:1:2', '5:1:2', 'bad', 7, '-1:0:0'] }]));
     expect(createSeedStore(mem).list()[0].visited).toEqual(['5:1:2']);
