@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isStructureAvailable, structureConfidence, STRUCTURES } from '../src/data/structures';
+import { versionsFor } from '../src/data/versions';
 
 describe('structure version availability', () => {
   it('gates structures until the selected generator version supports them', () => {
@@ -19,6 +20,7 @@ describe('structure version availability', () => {
     const bastion = STRUCTURES.find((s) => s.key === 'bastion')!;
     const trailRuins = STRUCTURES.find((s) => s.key === 'trail_ruins')!;
     const trialChambers = STRUCTURES.find((s) => s.key === 'trial_chambers')!;
+    const abandonedCamp = STRUCTURES.find((s) => s.key === 'abandoned_camp')!;
 
     expect(isStructureAvailable(monument, 10)).toBe(false);
     expect(isStructureAvailable(monument, 11)).toBe(true);
@@ -42,6 +44,8 @@ describe('structure version availability', () => {
     expect(isStructureAvailable(trailRuins, 25)).toBe(true);
     expect(isStructureAvailable(trialChambers, 25)).toBe(false);
     expect(isStructureAvailable(trialChambers, 26)).toBe(true);
+    expect(isStructureAvailable(abandonedCamp, 39)).toBe(false);
+    expect(isStructureAvailable(abandonedCamp, 40)).toBe(true);
   });
 
   describe('structure confidence', () => {
@@ -58,6 +62,16 @@ describe('structure version availability', () => {
       for (const edition of ['java', 'bedrock'] as const)
         expect(structureConfidence(find('village'), edition, true).detail).toContain('older generator');
     });
+  });
+
+  it('keeps abandoned camp comparison unavailable for the approximate Bedrock generator', () => {
+    const camp = STRUCTURES.find((s) => s.key === 'abandoned_camp')!;
+    const java = versionsFor('java').find((v) => v.label === '26.3')!;
+    const bedrock = versionsFor('bedrock').find((v) => v.label === '26.52')!;
+    expect(isStructureAvailable(camp, java.mc)).toBe(true);
+    expect(isStructureAvailable(camp, bedrock.mc)).toBe(false);
+    expect(structureConfidence(camp, 'java', !!java.approximate).detail).not.toContain('older generator');
+    expect(structureConfidence(camp, 'bedrock', !!bedrock.approximate).detail).toContain('older generator');
   });
 
   it('keeps structures without an introduction limit available', () => {

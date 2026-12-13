@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BEDROCK_VERSIONS, currentVersionLabel, JAVA_VERSIONS, LATEST_GENERATOR } from '../src/data/versions';
+import { BEDROCK_APPROX_GENERATOR, BEDROCK_VERSIONS, currentVersionLabel, JAVA_VERSIONS, LATEST_GENERATOR } from '../src/data/versions';
 
 const header = readFileSync(new URL('../vendor/cubiomes/biomes.h', import.meta.url), 'utf8');
 const enumBody = header.match(/enum MCVersion\s*\{([\s\S]*?)\};/)![1].replace(/\/\/[^\n]*/g, '');
@@ -14,14 +14,20 @@ for (const entry of enumBody.split(',')) {
 }
 
 describe('Minecraft version compatibility', () => {
-  it('offers the current Java release with an explicit generator approximation', () => {
-    expect(JAVA_VERSIONS[0]).toMatchObject({ label: '26.3', mc: LATEST_GENERATOR.mc, approximate: true });
-    expect(LATEST_GENERATOR).toEqual({ label: '26.1.2', mc: mcIds.get('MC_NEWEST') });
+  it('offers supported Java releases with their exact generator versions', () => {
+    expect(JAVA_VERSIONS.slice(0, 4)).toEqual([
+      { label: '26.4', mc: mcIds.get('MC_26_4') },
+      { label: '26.3', mc: mcIds.get('MC_26_3') },
+      { label: '26.2', mc: mcIds.get('MC_26_2') },
+      { label: '26.1.2', mc: mcIds.get('MC_26_1_2') },
+    ]);
+    expect(LATEST_GENERATOR).toEqual({ label: '26.4', mc: mcIds.get('MC_NEWEST') });
     expect(JAVA_VERSIONS).toContainEqual(LATEST_GENERATOR);
   });
 
   it('offers the current Bedrock release with an explicit generator approximation', () => {
-    expect(BEDROCK_VERSIONS[0]).toMatchObject({ label: '26.52', mc: LATEST_GENERATOR.mc, approximate: true });
+    expect(BEDROCK_VERSIONS[0]).toMatchObject({ label: '26.52', mc: BEDROCK_APPROX_GENERATOR.mc, approximate: true });
+    expect(BEDROCK_APPROX_GENERATOR).toEqual({ label: '26.1.2', mc: mcIds.get('MC_26_1_2') });
     expect(BEDROCK_VERSIONS).toContainEqual({ label: '1.21+', mc: 28 });
   });
 

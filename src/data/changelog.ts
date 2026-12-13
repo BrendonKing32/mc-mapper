@@ -6,6 +6,16 @@ export type ChangelogEntry = { id: string; date: string; title: string; items: s
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-12-generator-26-4',
+    date: '2026-12-12',
+    title: 'Java 26.2+ generation',
+    items: [
+      'Java 26.2, 26.3 and 26.4 now use versioned Cubiomes generation data; Dappled Forest and Abandoned Camp markers are available from 26.3.',
+      'Sulfur and ice cave biomes are included in generator data but remain hidden because the map displays surface biomes only.',
+      'Bedrock 26.52 remains an explicitly approximate mapping based on Java 26.1.2 generation.',
+    ],
+  },
+  {
     id: '2026-12-12-bedrock-confidence',
     date: '2026-12-12',
     title: 'Structure confidence and edition comparison',
