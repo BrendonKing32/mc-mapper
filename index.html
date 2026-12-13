@@ -26,11 +26,18 @@
       <label id="bedrockAckWrap" class="check" hidden><input type="checkbox" id="bedrockAck" /> I understand some Bedrock results are approximate.</label>
     </form>
     <details open><summary>Saved seeds</summary>
-      <p class="hint">Stored in this browser only. Export to back up or move them to another device.</p>
+      <p class="hint">Stored in this browser only. Import or export JSON collections to share them.</p>
       <p id="savedMsg" class="note" role="status" hidden></p>
+      <label>Search seeds and tags <input id="seedSearch" type="search" placeholder="Name, seed, or tag" /></label>
+      <label>Sort by <select id="seedSort"><option value="recent">Newest</option><option value="name">Name</option><option value="rating">My rating</option></select></label>
+      <p class="hint">Select Compare on saved seeds to see their details side by side. Ratings are your own, from 1 to 5.</p>
       <ul id="saved" class="list"></ul>
       <div class="row"><button type="button" id="exportSeeds" class="alt">Export</button><button type="button" id="importBtn" class="alt">Import</button></div>
       <input type="file" id="importSeeds" accept="application/json,.json" hidden />
+      <div id="comparison" hidden>
+        <h4>Compare selected seeds</h4>
+        <div class="compareScroll"><table id="compareTable"></table></div>
+      </div>
     </details>
     <details open><summary>Notes</summary>
       <p id="notesHint" class="hint">Save this seed to add notes and mark structures as visited.</p>
@@ -56,13 +63,19 @@
     </details>
     <details open><summary>Structures</summary>
       <label class="check"><input type="checkbox" id="hideVisited" /> Hide visited</label>
+      <div class="row filterActions"><button type="button" id="structDefault" class="alt">Default</button><button type="button" id="structAll" class="alt">All available</button><button type="button" id="structClear" class="alt">Clear</button></div>
+      <input id="structSearch" type="search" placeholder="Search structures" aria-label="Search structures" />
+      <label class="check"><input type="checkbox" id="structFavoritesOnly" /> Favorites only</label>
+      <p id="structFavoritesStatus" class="note error" role="status" hidden></p>
       <div class="filterGroup"><h4>Overworld</h4><div id="structsOverworld"></div></div>
       <div class="filterGroup"><h4>Nether</h4><div id="structsNether"></div></div>
       <div class="filterGroup"><h4>End</h4><div id="structsEnd"></div></div>
     </details>
     <details><summary>Biome filter</summary>
-      <div class="row"><button type="button" id="biomeClear" class="alt">Clear</button></div>
-      <input id="biomeSearch" placeholder="search biomes" />
+      <div class="row filterActions"><button type="button" id="biomeAll" class="alt">All</button><button type="button" id="biomeClear" class="alt">Clear</button></div>
+      <input id="biomeSearch" type="search" placeholder="Search biomes" aria-label="Search biomes" />
+      <label class="check"><input type="checkbox" id="biomeFavoritesOnly" /> Favorites only</label>
+      <p id="biomeFavoritesStatus" class="note error" role="status" hidden></p>
       <div id="biomes">
         <div class="filterGroup"><h4>Overworld</h4><div id="biomesOverworld"></div></div>
         <div class="filterGroup"><h4>Nether</h4><div id="biomesNether"></div></div>

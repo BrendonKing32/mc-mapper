@@ -16,6 +16,24 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
   },
   {
+    id: '2026-12-12-searchable-filters',
+    date: '2026-12-12',
+    title: 'Searchable filters and favorites',
+    items: [
+      'Search structure and biome filters, use selection shortcuts, and star favorites for quick access.',
+      'Favorites stay in this browser; shared links continue to include the active filters.',
+    ],
+  },
+  {
+    id: '2026-12-12-seed-browser',
+    date: '2026-12-12',
+    title: 'Compare saved seeds',
+    items: [
+      'Search and tag saved seeds, give them a personal rating, and compare selected seeds side by side.',
+      'Export and import collections with tags and ratings. Collections stay local unless you share the file.',
+    ],
+  },
+  {
     id: '2026-11-09-generator-26-1-2',
     date: '2026-11-09',
     title: 'Updated biome generator',
