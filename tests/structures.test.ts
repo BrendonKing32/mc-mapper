@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isStructureAvailable, STRUCTURES } from '../src/data/structures';
+import { isStructureAvailable, structureConfidence, STRUCTURES } from '../src/data/structures';
 
 describe('structure version availability', () => {
   it('gates structures until the selected generator version supports them', () => {
@@ -42,6 +42,22 @@ describe('structure version availability', () => {
     expect(isStructureAvailable(trailRuins, 25)).toBe(true);
     expect(isStructureAvailable(trialChambers, 25)).toBe(false);
     expect(isStructureAvailable(trialChambers, 26)).toBe(true);
+  });
+
+  describe('structure confidence', () => {
+    const find = (key: string) => STRUCTURES.find((s) => s.key === key)!;
+    it('distinguishes the in-game village fixture from unverified models and Java fallbacks', () => {
+      expect(structureConfidence(find('village'), 'bedrock').level).toBe('Tested example');
+      expect(structureConfidence(find('monument'), 'bedrock').level).toBe('Modelled');
+      expect(structureConfidence(find('stronghold'), 'bedrock').detail).toContain('Java positions');
+      expect(structureConfidence(find('fortress'), 'bedrock').detail).toContain('inferred');
+      expect(structureConfidence(find('end_city'), 'bedrock').detail).toContain('approximate');
+      expect(structureConfidence(find('village'), 'java').level).toBe('Modelled');
+    });
+    it('retains the version approximation for either edition', () => {
+      for (const edition of ['java', 'bedrock'] as const)
+        expect(structureConfidence(find('village'), edition, true).detail).toContain('older generator');
+    });
   });
 
   it('keeps structures without an introduction limit available', () => {
