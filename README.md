@@ -3,6 +3,7 @@
 Minecraft seed mapper for Cloudflare Workers (static assets). Enter a seed, get a pannable/zoomable Overworld biome map with structure markers, biome and structure filters, and saved seeds stored in your browser.
 
 - **Generation** runs in the browser: [cubiomes](https://github.com/Cubitect/cubiomes) (MIT, vendored in `vendor/cubiomes`) compiled to WASM (`public/wasm/cubiomes.wasm`, committed) and run in two Web Workers (tiles / structures).
+- **Offline and installable**: on HTTPS (or localhost), wait for "Available offline" after the first online visit. The app, generator workers, and WASM then work without a connection, and supported browsers can install it from their menu. Storage eviction or clearing site data requires another online visit. Updates download in the background and apply after all MC Mapper tabs are closed; saved seeds remain in browser storage.
 - **Saved seeds** live in the browser's `localStorage` (`src/storage.ts`). There is no server, so nobody else can see or change them, but they don't sync between browsers or devices. Use **Export** to download them as JSON and **Import** to load that file elsewhere. If the browser refuses to save (storage full, disabled, private mode), the sidebar shows the reason.
 - **Notes and visited structures** belong to a saved seed: once the seed on the map is saved, the sidebar's **Notes** box saves as you type, and clicking a structure lets you **Mark visited** (shown with a green check; **Hide visited** removes them from the map). They are included in Export/Import.
 - **Pins** also belong to a saved seed: tap the map's 📍 button then the map (or right-click the map) to drop a named pin in the current dimension. Click a pin for its coords, `/tp` command and portal coords, or to rename/remove it; the sidebar's **Pins** list jumps to any of them (switching dimension if needed). They are included in Export/Import.
@@ -18,6 +19,7 @@ npm run dev             # dev server
 npm test
 npm run build && npm run preview
 ```
+Offline caching is enabled in the production build, not the Vite development server.
 
 ## Deploy
 ```

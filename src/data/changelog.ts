@@ -6,6 +6,15 @@ export type ChangelogEntry = { id: string; date: string; title: string; items: s
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-12-offline',
+    date: '2026-12-12',
+    title: 'Offline and installable',
+    items: [
+      'Install MC Mapper from your browser and use it offline after the app finishes setting up.',
+      'Updates apply after all MC Mapper tabs are closed, keeping open maps running on their current version.',
+    ],
+  },
+  {
     id: '2026-11-09-generator-26-1-2',
     date: '2026-11-09',
     title: 'Updated biome generator',
