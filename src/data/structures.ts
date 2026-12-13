@@ -1,4 +1,5 @@
-// `type` is cubiomes' StructureType; 100 = strongholds (handled specially).
+// `type` is a stable public structure ID translated to cubiomes' enum in the WASM wrapper.
+// 100 = strongholds (handled specially).
 // `dim` is the dimension the structure generates in (0 = Overworld, -1 = Nether, 1 = End); defaults to 0.
 // `bedrockApprox`: no Bedrock placement data, so Bedrock maps show where Java would put it.
 export type StructureDef = {
@@ -14,6 +15,7 @@ export const STRUCTURES: StructureDef[] = [
   { type: 13, key: 'ancient_city', name: 'Ancient City', icon: '💀', color: '#1a5260', minMc: 23 },
   { type: 24, key: 'trial_chambers', name: 'Trial Chambers', icon: '⚔️', color: '#b8742a', minMc: 26 },
   { type: 23, key: 'trail_ruins', name: 'Trail Ruins', icon: '🏺', color: '#9a7b4f', minMc: 25 },
+  { type: 26, key: 'abandoned_camp', name: 'Abandoned Camp', icon: '⛺', color: '#a76b3f', minMc: 40 },
   { type: 1, key: 'desert_pyramid', name: 'Desert Pyramid', icon: '🔺', color: '#d9b64a' },
   { type: 2, key: 'jungle_temple', name: 'Jungle Temple', icon: '🛕', color: '#3d8a3d' },
   { type: 3, key: 'swamp_hut', name: 'Swamp Hut', icon: '🧙', color: '#4d6b3a' },
@@ -33,3 +35,20 @@ export const STRUCTURES: StructureDef[] = [
 ];
 
 export const isStructureAvailable = (structure: StructureDef, mc: number) => mc >= (structure.minMc ?? 0);
+
+export function structureConfidence(structure: StructureDef, edition: 'java' | 'bedrock', approximateVersion = false) {
+  const versionNote = approximateVersion ? ' This release uses an older generator; newer changes are not represented.' : '';
+  if (edition === 'java')
+    return { level: 'Modelled', detail: 'Java generator prediction; not a guarantee of in-game placement.' + versionNote };
+  if (structure.bedrockApprox)
+    return { level: 'Approximate', detail: 'Java positions are used because Bedrock placement data is unavailable.' + versionNote };
+  if (structure.key === 'fortress' || structure.key === 'bastion')
+    return { level: 'Inferred', detail: 'Bedrock placement is modelled, but the fortress/bastion selection is inferred and unverified in-game.' + versionNote };
+  if (structure.key === 'end_city' || structure.key === 'ruined_portal_n')
+    return { level: 'Approximate', detail: 'Bedrock placement is modelled using approximate dimension generation.' + versionNote };
+  if (structure.key === 'village')
+    return { level: 'Tested example', detail: 'Bedrock placement matches an in-game village fixture; other seeds and versions are not guaranteed.' + versionNote };
+  if (structure.key === 'trail_ruins' || structure.key === 'trial_chambers')
+    return { level: 'Modelled', detail: 'Java placement is used for this Bedrock structure; in-game results are not guaranteed.' + versionNote };
+  return { level: 'Modelled', detail: 'Bedrock placement and biome checks are modelled; in-game results are not guaranteed.' + versionNote };
+}

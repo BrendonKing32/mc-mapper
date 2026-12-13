@@ -1,6 +1,4 @@
 /// <reference lib="webworker" />
-const wasmUrl = '/wasm/cubiomes.wasm';
-
 type Exports = {
   memory: WebAssembly.Memory;
   _initialize?: () => void;
@@ -16,12 +14,13 @@ type Exports = {
 
 let ex: Exports;
 let dim = 0; // 0 = Overworld, -1 = Nether (strongholds/spawn only exist in the Overworld)
-const ready = (async () => {
+async function initialize(wasm: ArrayBuffer) {
   const wasi = new Proxy({}, { get: () => () => 0 });
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), { wasi_snapshot_preview1: wasi });
+  const { instance } = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: wasi });
   ex = instance.exports as unknown as Exports;
   ex._initialize?.();
-})();
+}
+let ready: Promise<void> | undefined;
 
 const MAX = 4096;
 // Stronghold generation is slow (biome searches); compute lazily in growing batches and cache per world.
@@ -46,6 +45,8 @@ const readPairs = (ptr: number, n: number) => Array.from(new Int32Array(ex.memor
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
+    if (!ready && m.op === 'init' && m.wasm instanceof ArrayBuffer) ready = initialize(m.wasm);
+    if (!ready) throw new Error('Generator has not been initialized.');
     await ready;
     handle(m);
   } catch (err) {
@@ -85,13 +86,16 @@ function handle(m: any) {
     case 'structures': {
       const out = ex.mc_malloc(MAX * 8);
       const result: Record<number, number[]> = {};
+      const unavailable: number[] = [], truncated: number[] = [];
       for (const t of m.types as number[]) {
         if (t === 100) { result[t] = strongholdsNear(out, m.x0, m.z0, m.x1, m.z1); continue; }
         const n = ex.mc_structures(t, m.x0, m.z0, m.x1, m.z1, out, MAX);
+        if (n < 0) unavailable.push(t);
+        if (n === MAX) truncated.push(t);
         result[t] = n > 0 ? readPairs(out, n) : [];
       }
       ex.mc_free(out);
-      self.postMessage({ op: 'structures', gen: m.gen, key: m.key, result });
+      self.postMessage({ op: 'structures', gen: m.gen, key: m.key, result, unavailable, truncated });
       break;
     }
     case 'biomeAt': {

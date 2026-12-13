@@ -7,6 +7,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#12161c" />
   <link rel="stylesheet" href="/src/style.css" />
 </head>
@@ -53,6 +54,12 @@
       <div id="pinsPanel" hidden>
         <p class="hint">Tap 📍 then the map, or right-click the map, to drop a pin.</p>
         <ul id="pins" class="list"></ul>
+        <p id="pinStatus" class="hint" role="status" aria-live="polite"></p>
+        <h4>Routes</h4>
+        <p class="hint">Create a route in the current dimension, then add pins in travel order.</p>
+        <div class="row"><button type="button" id="newRoute" class="alt">New route</button><button type="button" id="deleteRoute" class="alt">Delete route</button></div>
+        <label>Selected route <select id="routeSelect" aria-label="Selected route"></select></label>
+        <ul id="routePins" class="list"></ul>
       </div>
     </details>
     <details open><summary>Nether portal</summary>
@@ -63,15 +70,42 @@
       <div class="row portalShow"><button type="button" id="showOw" class="alt">Show Overworld</button><button type="button" id="showNe" class="alt">Show Nether</button></div>
       <p class="hint">Build the portal there for a clean link: the game connects to any existing portal within 128 blocks in the Overworld or 16 in the Nether.</p>
     </details>
+    <details><summary>Compare editions</summary>
+      <p class="hint">Compare one structure in a square extending 1,600 blocks from the current map center, using the generated seed. Results are snapshots, not matched pairs.</p>
+      <label>Structure <select id="compareStructure"></select></label>
+      <div class="row"><label>Java version <select id="compareJava"></select></label><label>Bedrock version <select id="compareBedrock"></select></label></div>
+      <p class="note">Bedrock results may be approximate. Verify coordinates in-game before relying on them.</p>
+      <label class="check"><input type="checkbox" id="compareAck" /> I understand some Bedrock results are approximate.</label>
+      <button type="button" id="compareRun">Compare at map center</button>
+      <p id="compareStatus" class="note" role="status" aria-live="polite"></p>
+      <div id="compareResults" hidden></div>
+    </details>
+    <details open><summary>Map utilities</summary>
+      <label class="check"><input type="checkbox" id="chunkBorders" /> Chunk borders (16 blocks)</label>
+      <label class="check"><input type="checkbox" id="gridOverlay" /> Adaptive coordinate grid</label>
+      <p class="hint" id="chunkHint" hidden>Zoom in to see chunk borders.</p>
+      <div class="row"><button type="button" id="measure" class="alt" aria-pressed="false">Measure distance</button><button type="button" id="clearMeasure" class="alt">Clear</button></div>
+      <p class="hint" id="measureInfo" role="status">Measure horizontal distance by selecting two map points.</p>
+    </details>
+    <details id="counts"><summary>Visible map counts</summary>
+      <p class="hint">Biomes are sampled from loaded map tiles, not a count of distinct biome regions. Structure counts include only enabled, visible markers and may be capped at 4,096 per type per query. Results can be approximate.</p>
+      <div id="countResults" aria-live="polite"></div>
+    </details>
     <details open><summary>Structures</summary>
       <label class="check"><input type="checkbox" id="hideVisited" /> Hide visited</label>
+      <div class="row filterActions"><button type="button" id="structDefault" class="alt">Default</button><button type="button" id="structAll" class="alt">All available</button><button type="button" id="structClear" class="alt">Clear</button></div>
+      <input id="structSearch" type="search" placeholder="Search structures" aria-label="Search structures" />
+      <label class="check"><input type="checkbox" id="structFavoritesOnly" /> Favorites only</label>
+      <p id="structFavoritesStatus" class="note error" role="status" hidden></p>
       <div class="filterGroup"><h4>Overworld</h4><div id="structsOverworld"></div></div>
       <div class="filterGroup"><h4>Nether</h4><div id="structsNether"></div></div>
       <div class="filterGroup"><h4>End</h4><div id="structsEnd"></div></div>
     </details>
     <details><summary>Biome filter</summary>
-      <div class="row"><button type="button" id="biomeClear" class="alt">Clear</button></div>
-      <input id="biomeSearch" placeholder="search biomes" />
+      <div class="row filterActions"><button type="button" id="biomeAll" class="alt">All</button><button type="button" id="biomeClear" class="alt">Clear</button></div>
+      <input id="biomeSearch" type="search" placeholder="Search biomes" aria-label="Search biomes" />
+      <label class="check"><input type="checkbox" id="biomeFavoritesOnly" /> Favorites only</label>
+      <p id="biomeFavoritesStatus" class="note error" role="status" hidden></p>
       <div id="biomes">
         <div class="filterGroup"><h4>Overworld</h4><div id="biomesOverworld"></div></div>
         <div class="filterGroup"><h4>Nether</h4><div id="biomesNether"></div></div>
@@ -85,8 +119,9 @@
     <button type="button" id="openSide" class="iconBtn" aria-label="Open menu" aria-controls="side" aria-expanded="false">☰</button>
     <div id="zoomBtns"><button type="button" id="zoomIn" class="iconBtn" aria-label="Zoom in">+</button><button type="button" id="zoomOut" class="iconBtn" aria-label="Zoom out">−</button><button type="button" id="pinBtn" class="iconBtn" aria-label="Drop a pin" aria-pressed="false" title="Drop a pin (or right-click the map)">📍</button></div>
     <div id="pinTip" role="status" hidden></div>
-    <div id="hud"><span id="coords">—</span><span id="accuracy" class="note" hidden>Some Bedrock results remain approximate; see the notice and ≈ markers.</span><span id="status"></span><button type="button" id="copyLink" class="alt">Copy link</button><span id="shareStatus" role="status" aria-live="polite"></span></div>
-    <form id="goto"><input id="gx" placeholder="X" size="6" aria-label="X" /><input id="gz" placeholder="Z" size="6" aria-label="Z" /><button>Go</button><button type="button" id="spawn" class="alt">Spawn</button></form>
+    <div id="hud"><span id="coords">—</span><span id="accuracy" class="note" hidden>Some Bedrock results remain approximate; see the notice and ≈ markers.</span><span id="status"></span><button type="button" id="copyLink" class="alt">Copy link</button><span id="shareStatus" role="status" aria-live="polite"></span><span id="offlineStatus" role="status" aria-live="polite"></span></div>
+    <form id="goto"><input id="gx" placeholder="X" size="6" aria-label="X coordinate" inputmode="decimal" required /><input id="gz" placeholder="Z" size="6" aria-label="Z coordinate" inputmode="decimal" required /><button>Go</button><button type="button" id="spawn" class="alt">Spawn</button><span id="gotoError" role="alert"></span></form>
+    <div id="scale" aria-label="Map scale"><span id="scaleLabel"></span><div id="scaleBar"></div></div>
     <div id="pick" hidden></div>
   </main>
   <dialog id="changelog" aria-labelledby="changelogTitle"><div class="dlgBody">

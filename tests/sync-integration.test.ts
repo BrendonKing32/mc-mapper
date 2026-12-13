@@ -57,7 +57,10 @@ it('syncs two devices through the Worker, including conflicts and deletions', as
   const a = new MemoryStorage(), b = new MemoryStorage();
   const storeA = createSeedStore(a), storeB = createSeedStore(b);
   const seed: SavedSeed = { id: 'seed', name: 'Home', seed: '1', edition: 'java', version: '1.20',
-    dimension: 'overworld', notes: '', visited: [], pins: [], tags: [], rating: null, created_at: 1 };
+    dimension: 'overworld', notes: '', visited: [],
+    pins: [{ id: 'pin', name: 'Home', x: 5, z: 8, dimension: 'overworld', color: '#55b9ff', created_at: 2 }],
+    routes: [{ id: 'route', name: 'Path', dimension: 'overworld', pinIds: ['pin'], created_at: 3 }],
+    tags: [], rating: null, created_at: 1 };
   a.setItem(KEY, JSON.stringify([seed]));
   const chooseLocal = async () => 'local' as const;
   await syncSeeds(user, storeA, a, chooseLocal);
@@ -81,7 +84,7 @@ it('syncs two devices through the Worker, including conflicts and deletions', as
 it('preserves a draft typed during a cloud pull instead of replacing it', async () => {
   const memory = new MemoryStorage(), store = createSeedStore(memory);
   const seed: SavedSeed = { id: 'seed', name: 'Home', seed: '1', edition: 'java', version: '1.20',
-    dimension: 'overworld', notes: 'old', visited: [], pins: [], tags: [], rating: null, created_at: 1 };
+    dimension: 'overworld', notes: 'old', visited: [], pins: [], routes: [], tags: [], rating: null, created_at: 1 };
   memory.setItem(KEY, JSON.stringify([seed]));
   memory.setItem('mc-mapper:sync-base:123', JSON.stringify([seed]));
   const draft = createNotesDraft();

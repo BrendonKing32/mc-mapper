@@ -3,6 +3,8 @@ import { STRUCTURES } from '../data/structures';
 import { structureKey } from '../storage';
 import { TileCache } from './tileCache';
 import { pinch, zoomAt, type View } from './view';
+import { niceInterval, sampleViewport, type Point } from './utilities';
+import { loadGeneratorWasm } from '../worker/wasm';
 
 const TILE = 128;
 const SCALES = [1, 4, 16, 64, 256];
@@ -13,8 +15,7 @@ const MAX_STRUCT_SPAN = 24000; // blocks; beyond this structure queries are skip
 
 type Tile = { ids: Uint8Array; canvas?: HTMLCanvasElement; filterVer: number };
 type Found = { type: number; x: number; z: number };
-type MapPin = { id: string; name: string; x: number; z: number };
-const PIN_COLOR = '#ff5c8a';
+type MapPin = { id: string; name: string; x: number; z: number; color: string };
 const PIN_HEAD = 18; // screen px from the pin's tip (the marked block) up to the centre of its head
 
 export class MapView {
@@ -22,6 +23,8 @@ export class MapView {
   // Separate workers so slow structure searches never stall tile generation (and vice versa).
   private worker = new Worker(new URL('../worker/gen.worker.ts', import.meta.url), { type: 'module' });
   private structWorker = new Worker(new URL('../worker/gen.worker.ts', import.meta.url), { type: 'module' });
+  private wasmBytes: Promise<ArrayBuffer> | null = null;
+  private workersStarted = false;
   private tiles = new TileCache<Tile>(TILE_BUDGET, (t) => {
     if (t.canvas) t.canvas.width = t.canvas.height = 0; // release the backing store promptly
   });
@@ -37,16 +40,23 @@ export class MapView {
   private structKey = '';
   private structTimer = 0;
   private spawn: { x: number; z: number } | null = null;
-  private startAt: { x: number; z: number } | null = null; // where to look once ready, instead of spawn
-  private startView: View | null = null;
+  private pendingSpawn = false;
   private ready = false; // true once the generator has initialized (spawn itself may be null, e.g. in the Nether)
+  private generationError: string | null = null;
   private raf = 0;
   private selected: Found | null = null;
   private visited = new Set<string>();
   private hideVisited = false;
   private pins: MapPin[] = [];
+  private route: MapPin[] = [];
   private selectedPin: string | null = null;
   private placing = false;
+  private chunkBorders = false;
+  private grid = false;
+  private statsEnabled = false;
+  private structureState: 'loading' | 'ready' | 'unavailable' = 'unavailable';
+  private measuring = false;
+  private measurePoints: Point[] = [];
   onHover: (x: number, z: number, biome: string) => void = () => {};
   onSelect: (f: Found | null) => void = () => {};
   onSelectPin: (id: string | null) => void = () => {};
@@ -54,6 +64,9 @@ export class MapView {
   onPlace: (x: number, z: number) => void = () => {};
   onStatus: (msg: string) => void = () => {};
   onViewChange: (view: View) => void = () => {};
+  onMeasure: (points: Point[], measuring: boolean) => void = () => {};
+  onStats: (biomes: Map<number, number>, missing: number, structures: Map<number, number>, state: 'loading' | 'ready' | 'unavailable') => void = () => {};
+  onScale: (blocks: number, pixels: number, chunksVisible: boolean) => void = () => {};
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -66,21 +79,43 @@ export class MapView {
 
   setWorld(mc: number, lo: number, hi: number, large = false, dim = 0, at: { x: number; z: number } | null = null, bedrock = false, view: View | null = null) {
     this.gen++;
-    this.startAt = view ? null : at;
-    this.startView = view;
+    clearTimeout(this.structTimer);
+    this.pendingSpawn = !view && !at;
+    const initial = view ?? (at ? { cx: at.x, cz: at.z, zoom: 1 / 4 } : { cx: 0, cz: 0, zoom: 1 / 4 });
+    this.cx = initial.cx; this.cz = initial.cz; this.zoom = initial.zoom;
     this.tiles.clear();
     this.pending.clear();
     this.found = [];
     this.structKey = '';
+    this.structureState = 'unavailable';
+    this.measuring = false;
+    this.measurePoints = [];
+    this.canvas.classList.remove('measuring');
+    this.onMeasure([], false);
     this.spawn = null;
     this.ready = false;
+    this.generationError = null;
     this.selected = null;
     this.onSelect(null);
     this.selectPin(null);
-    this.worker.postMessage({ op: 'init', gen: this.gen, mc, lo, hi, large, dim, bedrock });
-    this.structWorker.postMessage({ op: 'init', gen: this.gen, mc, lo, hi, large, dim, bedrock, quiet: true });
     this.onStatus('Generating…');
-    this.cx = 0; this.cz = 0;
+    this.schedule();
+    const gen = this.gen;
+    this.wasmBytes ??= loadGeneratorWasm();
+    const bytes = this.wasmBytes;
+    void bytes.then((wasm) => {
+      if (gen !== this.gen) return;
+      const init = { op: 'init', gen, mc, lo, hi, large, dim, bedrock, wasm: this.workersStarted ? undefined : wasm };
+      this.worker.postMessage(init);
+      this.structWorker.postMessage({ ...init, quiet: true });
+      this.workersStarted = true;
+    }).catch((error: unknown) => {
+      if (this.wasmBytes === bytes) this.wasmBytes = null;
+      if (gen === this.gen) {
+        this.generationError = `Generation failed: ${String(error)}`;
+        this.onStatus(this.generationError);
+      }
+    });
   }
 
   setBiomeFilter(ids: Set<number>) {
@@ -91,7 +126,7 @@ export class MapView {
 
   setStructures(types: Set<number>) {
     this.enabled = types;
-    this.structKey = '';
+    this.found = [];
     this.queueStructures();
     this.schedule();
   }
@@ -111,6 +146,11 @@ export class MapView {
     this.schedule();
   }
 
+  setRoute(pins: MapPin[]) {
+    this.route = pins;
+    this.schedule();
+  }
+
   /** Highlights a pin (null clears it) and reports the change through onSelectPin. */
   selectPin(id: string | null) {
     if (id && this.selected) { this.selected = null; this.onSelect(null); }
@@ -125,6 +165,27 @@ export class MapView {
     this.canvas.classList.toggle('placing', on);
   }
 
+  setOverlays(chunkBorders: boolean, grid: boolean) {
+    this.chunkBorders = chunkBorders;
+    this.grid = grid;
+    this.schedule();
+  }
+
+  setStatsEnabled(enabled: boolean) { this.statsEnabled = enabled; this.schedule(); }
+
+  setMeasureMode(on: boolean) {
+    this.measuring = on;
+    if (on) this.measurePoints = [];
+    this.canvas.classList.toggle('measuring', on);
+    this.onMeasure([...this.measurePoints], on);
+    this.schedule();
+  }
+
+  clearMeasurement() {
+    this.measurePoints = [];
+    this.setMeasureMode(false);
+  }
+
   private isVisited(f: Found) { return this.visited.has(structureKey(f.type, f.x, f.z)); }
   private shown(f: Found) { return this.enabled.has(f.type) && !(this.hideVisited && this.isVisited(f)); }
 
@@ -135,6 +196,8 @@ export class MapView {
   /** The block at the middle of the screen. */
   center() { return { x: Math.floor(this.cx), z: Math.floor(this.cz) }; }
   getView(): View { return this.view; }
+  /** Do not remember the provisional origin while waiting for the initial spawn. */
+  getRememberableView(): View | null { return this.pendingSpawn ? null : this.view; }
 
   goToSpawn() { if (this.spawn) this.goTo(this.spawn.x, this.spawn.z); }
 
@@ -142,17 +205,16 @@ export class MapView {
     if (m.gen !== this.gen) return;
     if (m.op === 'error') {
       console.error('worker:', m.message);
-      this.onStatus('Generation failed: ' + m.message);
+      this.generationError = 'Generation failed: ' + m.message;
+      this.onStatus(this.generationError);
+      this.structureState = 'unavailable';
+      this.schedule();
     } else if (m.op === 'ready') {
       this.spawn = m.spawn;
       this.ready = true;
-      const at = this.startAt ?? m.spawn;
-      if (this.startView) {
-        const view = this.startView;
-        this.startView = null;
-        this.setView(view);
-      } else if (at) this.goTo(at.x, at.z);
+      if (this.pendingSpawn && m.spawn) this.goTo(m.spawn.x, m.spawn.z);
       else { this.queueStructures(); this.schedule(); }
+      this.pendingSpawn = false;
       this.onStatus('');
     } else if (m.op === 'tile') {
       this.pending.delete(m.key);
@@ -163,6 +225,7 @@ export class MapView {
       this.found = [];
       for (const [t, pts] of Object.entries(m.result as Record<string, number[]>))
         for (let i = 0; i < pts.length; i += 2) this.found.push({ type: +t, x: pts[i], z: pts[i + 1] });
+      this.structureState = 'ready';
       this.schedule();
     }
   }
@@ -242,14 +305,32 @@ export class MapView {
     // request nearest tiles first
     const ccx = (tx0 + tx1) / 2, ccz = (tz0 + tz1) / 2;
     wanted.sort((a, b) => Math.hypot(a.tx - ccx, a.tz - ccz) - Math.hypot(b.tx - ccx, b.tz - ccz));
-    for (const w of wanted.slice(0, Math.max(0, MAX_INFLIGHT - this.pending.size))) {
-      this.pending.add(w.key);
-      this.worker.postMessage({ op: 'tile', gen: this.gen, key: w.key, x: w.tx * TILE, z: w.tz * TILE, size: TILE, scale });
+    if (this.ready) {
+      for (const w of wanted.slice(0, Math.max(0, MAX_INFLIGHT - this.pending.size))) {
+        this.pending.add(w.key);
+        this.worker.postMessage({ op: 'tile', gen: this.gen, key: w.key, x: w.tx * TILE, z: w.tz * TILE, size: TILE, scale });
+      }
     }
     this.drawOverlays(ctx);
+    const blocks = niceInterval(100 / this.zoom);
+    this.onScale(blocks, blocks * this.zoom, this.zoom * 16 >= 8);
+    if (this.statsEnabled) this.updateStats();
   }
 
   private drawOverlays(ctx: CanvasRenderingContext2D) {
+    if (this.grid) this.drawGrid(ctx, niceInterval(120 / this.zoom), 'rgba(255,255,255,.35)');
+    if (this.chunkBorders && this.zoom * 16 >= 8) this.drawGrid(ctx, 16, 'rgba(255,220,70,.6)');
+    if (this.measurePoints.length) {
+      const [a, b] = this.measurePoints;
+      const [ax, az] = this.toScreen(a.x + 0.5, a.z + 0.5);
+      ctx.strokeStyle = '#ffdf62'; ctx.fillStyle = '#ffdf62'; ctx.lineWidth = 2;
+      if (b) {
+        const [bx, bz] = this.toScreen(b.x + 0.5, b.z + 0.5);
+        ctx.beginPath(); ctx.moveTo(ax, az); ctx.lineTo(bx, bz); ctx.stroke();
+        ctx.beginPath(); ctx.arc(bx, bz, 4, 0, 7); ctx.fill();
+      }
+      ctx.beginPath(); ctx.arc(ax, az, 4, 0, 7); ctx.fill();
+    }
     // origin + spawn
     const [ox, oz] = this.toScreen(0, 0);
     ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1;
@@ -285,7 +366,50 @@ export class MapView {
         ctx.lineWidth = 1.6; ctx.strokeStyle = '#06140d'; ctx.stroke();
       }
     }
+    if (this.route.length > 1) {
+      ctx.beginPath();
+      this.route.forEach((p, i) => {
+        const [x, z] = this.toScreen(p.x + 0.5, p.z + 0.5);
+        if (i === 0) ctx.moveTo(x, z); else ctx.lineTo(x, z);
+      });
+      ctx.lineWidth = 5; ctx.strokeStyle = '#000b'; ctx.stroke();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    }
     this.drawPins(ctx);
+  }
+
+  private drawGrid(ctx: CanvasRenderingContext2D, step: number, color: string) {
+    const [x0, z0] = this.toWorld(0, 0), [x1, z1] = this.toWorld(this.cssW, this.cssH);
+    ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = 1;
+    for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) {
+      const [sx] = this.toScreen(x, 0);
+      ctx.moveTo(sx, 0); ctx.lineTo(sx, this.cssH);
+    }
+    for (let z = Math.ceil(z0 / step) * step; z <= z1; z += step) {
+      const [, sz] = this.toScreen(0, z);
+      ctx.moveTo(0, sz); ctx.lineTo(this.cssW, sz);
+    }
+    ctx.stroke();
+  }
+
+  private updateStats() {
+    const scale = this.pickScale(), span = TILE * scale;
+    const { counts, missing } = sampleViewport(this.cssW, this.cssH, (sx, sz) => {
+      const [x, z] = this.toWorld(sx, sz);
+      const tx = Math.floor(x / span), tz = Math.floor(z / span);
+      const tile = this.tiles.get(`${scale}:${tx}:${tz}`);
+      if (!tile) return null;
+      const ix = Math.floor((x - tx * span) / scale), iz = Math.floor((z - tz * span) / scale);
+      return tile.ids[iz * TILE + ix];
+    });
+    const structures = new Map<number, number>();
+    for (const f of this.found) {
+      if (!this.shown(f)) continue;
+      const [x, z] = this.toScreen(f.x, f.z);
+      if (x >= 0 && x < this.cssW && z >= 0 && z < this.cssH)
+        structures.set(f.type, (structures.get(f.type) ?? 0) + 1);
+    }
+    this.onStats(counts, missing, structures, this.structureState);
   }
 
   private drawPins(ctx: CanvasRenderingContext2D) {
@@ -303,7 +427,7 @@ export class MapView {
       ctx.moveTo(sx, sz);
       ctx.arc(sx, hz, r, Math.PI / 2 + a, Math.PI / 2 - a);
       ctx.closePath();
-      ctx.fillStyle = PIN_COLOR; ctx.fill();
+      ctx.fillStyle = p.color; ctx.fill();
       ctx.lineWidth = sel ? 2.5 : 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
       ctx.beginPath(); ctx.arc(sx, hz, r * 0.38, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
       ctx.lineWidth = 3; ctx.strokeStyle = '#000c';
@@ -315,12 +439,22 @@ export class MapView {
 
   private queueStructures() {
     clearTimeout(this.structTimer);
+    this.structKey = '';
+    const [x0, z0] = this.toWorld(0, 0);
+    const [x1, z1] = this.toWorld(this.cssW, this.cssH);
+    if (!this.ready || !this.enabled.size || x1 - x0 > MAX_STRUCT_SPAN || z1 - z0 > MAX_STRUCT_SPAN) {
+      this.found = [];
+      this.structureState = !this.ready || this.enabled.size ? 'unavailable' : 'ready';
+      this.onStatus(!this.ready ? this.pendingStatus() : this.enabled.size ? 'Zoom in to see structures' : '');
+      this.schedule();
+      return;
+    }
+    this.structureState = 'loading';
+    this.schedule();
     this.structTimer = window.setTimeout(() => {
       const types = [...this.enabled];
       const [x0, z0] = this.toWorld(0, 0);
       const [x1, z1] = this.toWorld(this.cssW, this.cssH);
-      if (!types.length || !this.ready) { this.found = []; this.onStatus(this.ready ? '' : this.pendingStatus()); return this.schedule(); }
-      if (x1 - x0 > MAX_STRUCT_SPAN) { this.found = []; this.onStatus('Zoom in to see structures'); return this.schedule(); }
       this.onStatus('');
       const pad = (x1 - x0) * 0.25;
       const r = [x0 - pad, z0 - pad, x1 + pad, z1 + pad].map(Math.floor);
@@ -328,13 +462,14 @@ export class MapView {
       this.structWorker.postMessage({ op: 'structures', gen: this.gen, key: this.structKey, types, x0: r[0], z0: r[1], x1: r[2], z1: r[3] });
     }, 150);
   }
-  private pendingStatus() { return 'Generating…'; }
+  private pendingStatus() { return this.generationError ?? 'Generating…'; }
 
   /** Zoom around the viewport centre (for the +/− buttons). */
   zoomBy(factor: number) { this.setView(zoomAt(this.view, { x: this.cssW / 2, y: this.cssH / 2 }, factor, this.cssW, this.cssH)); }
 
   private get view(): View { return { cx: this.cx, cz: this.cz, zoom: this.zoom }; }
   private setView(v: View) {
+    this.pendingSpawn = false;
     this.cx = v.cx; this.cz = v.cz; this.zoom = v.zoom;
     this.schedule(); this.queueStructures();
     this.onViewChange(this.view);
@@ -411,6 +546,15 @@ export class MapView {
   }
 
   private click(sx: number, sz: number, radius: number) {
+    if (this.measuring) {
+      const [x, z] = this.toWorld(sx, sz);
+      this.measurePoints.push({ x: Math.floor(x), z: Math.floor(z) });
+      if (this.measurePoints.length === 2) this.measuring = false;
+      this.canvas.classList.toggle('measuring', this.measuring);
+      this.onMeasure([...this.measurePoints], this.measuring);
+      this.schedule();
+      return;
+    }
     if (this.placing) return this.place(sx, sz);
     // pins are drawn on top, so they win; their head sits above the marked block
     let pin: MapPin | null = null, pd = radius;

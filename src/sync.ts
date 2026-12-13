@@ -1,4 +1,4 @@
-import { canonicalJson, normalize, type SavedSeed, type SeedStore } from './storage';
+import { canonicalJson, matchesSeedFields, normalize, type SavedSeed, type SeedStore } from './storage';
 
 export class SyncError extends Error {
   constructor(message: string, readonly reason?: 'session' | 'account' | 'cancelled') { super(message); }
@@ -18,9 +18,8 @@ function seedsFrom(value: unknown): SavedSeed[] {
   return value.map((item) => {
     const seed = normalize(item);
     if (!seed || ids.has(seed.id) || !item || typeof item !== 'object'
-      || Object.entries(item).some(([key, value]) =>
-        !(key in seed) || canonicalJson(value) !== canonicalJson(seed[key as keyof SavedSeed]))
-      || Object.keys(seed).some((key) => !(key in item) && key !== 'tags' && key !== 'rating')) {
+      || !matchesSeedFields(item, seed)
+      || Object.keys(seed).some((key) => !(key in item) && key !== 'tags' && key !== 'rating' && key !== 'routes')) {
       throw new SyncError('The cloud returned invalid or unsupported seed data. Sync stopped.');
     }
     ids.add(seed.id);

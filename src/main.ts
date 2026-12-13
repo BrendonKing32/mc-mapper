@@ -1,16 +1,53 @@
 import './style.css';
 import { createChangelogSeen } from './changelog';
+import { createFilterFavorites, matchesFilter } from './filterFavorites';
 import { CHANGELOG } from './data/changelog';
-import { StorageError, createSeedStore, structureKey, type Pin, type SavedSeed } from './storage';
-import { BIOMES } from './data/biomes';
-import { isStructureAvailable, STRUCTURES } from './data/structures';
-import { currentVersionLabel, LATEST_GENERATOR, versionsFor, type Edition } from './data/versions';
+import { PIN_COLORS, StorageError, createSeedStore, structureKey, type Pin, type PinColor, type SavedSeed } from './storage';
+import { BIOMES, biomeName } from './data/biomes';
+import { isStructureAvailable, structureConfidence, STRUCTURES } from './data/structures';
+import { BEDROCK_APPROX_GENERATOR, currentVersionLabel, LATEST_GENERATOR, versionsFor, type Edition } from './data/versions';
 import { MapView } from './map/map';
+import { compareStructures, COMPARISON_RADIUS } from './map/compare';
+import { DimensionViews } from './map/dimensionViews';
 import { readSharedMapState, writeSharedMapState } from './map/share';
+import { distance, parseMapCoordinate } from './map/utilities';
 import { parseCoord, toNether, toOverworld } from './portal';
 import { parseSeed, seedParts } from './seed';
 import { createNotesDraft } from './notes-draft';
 import { getSyncUser, signOut, startSyncPolling, SyncError, syncSeeds, withSyncLock, type Conflict, type SyncUser } from './sync';
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  const status = document.getElementById('offlineStatus')!;
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((registration) => {
+    const report = () => {
+      if (registration.waiting && navigator.serviceWorker.controller) {
+        status.textContent = 'An update is ready. Close all MC Mapper tabs to apply it.';
+      } else if (registration.active) {
+        status.textContent = 'Available offline.';
+      }
+    };
+    const watch = (worker: ServiceWorker) => {
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'redundant' && !registration.waiting) {
+          status.textContent = registration.active
+            ? 'Offline update failed; the current version is still available.'
+            : 'Offline setup failed; an internet connection may be required.';
+          console.error('Service worker installation failed.');
+        } else {
+          report();
+        }
+      });
+    };
+    if (registration.installing) watch(registration.installing);
+    registration.addEventListener('updatefound', () => {
+      if (registration.installing) watch(registration.installing);
+    });
+    report();
+  }).catch((error: unknown) => {
+    status.textContent = 'Offline setup failed; an internet connection may be required.';
+    console.error('Service worker registration failed:', error);
+  });
+}
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const map = new MapView($('map') as HTMLCanvasElement);
@@ -26,15 +63,20 @@ const dimName = (d: unknown): DimName => (d === 'nether' || d === 'end' ? d : 'o
 
 function updateVersionNote() {
   const vs = versionsFor(edIn.value as Edition);
-  const versionNote = vs.find((v) => v.label === verIn.value)?.approximate
-    ? `This release uses the closest available generator (Java ${LATEST_GENERATOR.label}); newer biomes and structures are not supported.`
+  const selected = vs.find((v) => v.label === verIn.value);
+  const approximateGenerator = edIn.value === 'bedrock' ? BEDROCK_APPROX_GENERATOR : LATEST_GENERATOR;
+  const versionNote = selected?.approximate
+    ? `This release uses the closest available generator (Java ${approximateGenerator.label}); newer biomes and structures are not supported.`
+    : '';
+  const javaNote = edIn.value === 'java'
+    ? "Java maps use Cubiomes' generator model; terrain-dependent biome and structure details can differ from in-game."
     : '';
   const bedrockNote = edIn.value === 'bedrock'
     ? "Bedrock Overworld biomes use Java generation; structures use Bedrock's own placement. Spawn, strongholds and ones marked ≈ are approximate, as are Nether and End biomes."
     : '';
   const note = $('note');
-  note.textContent = [versionNote, bedrockNote].filter(Boolean).join(' ');
-  note.hidden = !versionNote && !bedrockNote;
+  note.textContent = [versionNote, javaNote, bedrockNote].filter(Boolean).join(' ');
+  note.hidden = !versionNote && !javaNote && !bedrockNote;
 }
 
 function fillVersions(selected?: string) {
@@ -55,6 +97,7 @@ fillVersions();
 
 /** Dimension of the world on the map (the select can be changed without regenerating). */
 let shownDim: DimName | null = null;
+const dimensionViews = new DimensionViews();
 function generate(at: { x: number; z: number } | null = null, sharedView?: { cx: number; cz: number; zoom: number }) {
   const edition = edIn.value as Edition;
   if (edition === 'bedrock' && !bedrockAckIn.checked) {
@@ -66,11 +109,14 @@ function generate(at: { x: number; z: number } | null = null, sharedView?: { cx:
   const mc = versionsFor(edition).find((v) => v.label === verIn.value)!.mc;
   const { lo, hi } = seedParts(parseSeed(seedIn.value));
   if (!saveNotes()) return false;
+  if (generated && shownDim) dimensionViews.remember(shownDim, map.getRememberableView());
   generated = { seed: seedIn.value.trim(), edition, version: verIn.value, large: largeIn.checked };
+  dimensionViews.changeWorld(JSON.stringify(generated));
   $('accuracy').hidden = edition !== 'bedrock';
   document.body.dataset.edition = edition;
   shownDim = dimName(dimIn.value);
-  map.setWorld(mc, lo, hi, largeIn.checked, DIM_OF[shownDim], at, edition === 'bedrock', sharedView ?? null);
+  const view = dimensionViews.target(shownDim, at, sharedView);
+  map.setWorld(mc, lo, hi, largeIn.checked, DIM_OF[shownDim], null, edition === 'bedrock', view);
   updateStructureFilters(mc);
   updateShareUrl();
   refreshActive();
@@ -320,6 +366,9 @@ importIn.onchange = async () => {
 const pinBtn = $<HTMLButtonElement>('pinBtn');
 const pinTip = $('pinTip');
 const pinsEl = $('pins');
+const routeSelect = $<HTMLSelectElement>('routeSelect');
+let routeOwner: string | null = null;
+let selectedRoute: string | null = null;
 let pinMode = false;
 let selectedPin: string | null = null;
 let pinTipTimer = 0;
@@ -331,8 +380,10 @@ function showPinTip(msg: string, ms = 0) {
   if (msg && ms) pinTipTimer = window.setTimeout(() => showPinTip(''), ms);
 }
 function setPinMode(on: boolean) {
-  if (on && !activeSeed()) { showPinTip('Save this seed to drop pins.', 3000); on = false; }
-  else showPinTip(on ? 'Tap the map to drop a pin · Esc to cancel' : '');
+  const unavailable = on && !activeSeed();
+  if (unavailable) on = false;
+  if (on) map.setMeasureMode(false);
+  showPinTip(unavailable ? 'Save this seed to drop pins.' : on ? 'Tap the map to drop a pin · Esc to cancel' : '', unavailable ? 3000 : 0);
   pinMode = on;
   pinBtn.setAttribute('aria-pressed', String(on));
   map.setPinMode(on);
@@ -361,34 +412,108 @@ function removePin(s: SavedSeed, p: Pin) {
 }
 /** Shows a pin, switching the map to its dimension first if needed. */
 function goToPin(p: Pin) {
-  setSideOpen(false);
   if (shownDim !== p.dimension) {
     dimIn.value = p.dimension;
     updateDimStyling();
-    generate({ x: p.x, z: p.z });
+    if (!generate({ x: p.x, z: p.z })) return;
   } else map.goTo(p.x, p.z);
+  setSideOpen(false);
   map.selectPin(p.id);
 }
 function renderPins(s: SavedSeed | null) {
   $('pinsHint').hidden = !!s;
   $('pinsPanel').hidden = !s;
   pinsEl.innerHTML = '';
-  if (!s) return;
+  if (routeOwner !== s?.id) { routeOwner = s?.id ?? null; selectedRoute = null; }
+  if (!s) { map.setRoute([]); return; }
+  if (!s.routes.some((r) => r.id === selectedRoute)) selectedRoute = s.routes[0]?.id ?? null;
+  const route = s.routes.find((r) => r.id === selectedRoute);
+  routeSelect.replaceChildren();
+  if (!s.routes.length) routeSelect.add(new Option('No routes yet', ''));
+  for (const r of s.routes) routeSelect.add(new Option(`${r.name} · ${DIM_LABEL[r.dimension]}`, r.id));
+  routeSelect.value = selectedRoute ?? '';
+  $<HTMLButtonElement>('deleteRoute').disabled = !route;
+  const byId = new Map(s.pins.map((p) => [p.id, p]));
+  const routePins = route?.pinIds.map((id) => byId.get(id)).filter((p): p is Pin => !!p) ?? [];
+  map.setRoute(route?.dimension === shownDim ? routePins : []);
+  const routeList = $('routePins');
+  routeList.replaceChildren();
+  if (route && !routePins.length) routeList.innerHTML = '<li class="empty">Add pins from the list above</li>';
+  routePins.forEach((p, index) => {
+    const li = document.createElement('li');
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const name = document.createElement('b');
+    name.textContent = `${index + 1}. ${p.name}`;
+    meta.append(name);
+    li.append(meta);
+    for (const [label, title, action] of [
+      ['↑', 'Move up', () => { const ids = [...route!.pinIds]; [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; seeds.setRoutePins(s.id, route!.id, ids); }],
+      ['↓', 'Move down', () => { const ids = [...route!.pinIds]; [ids[index], ids[index + 1]] = [ids[index + 1], ids[index]]; seeds.setRoutePins(s.id, route!.id, ids); }],
+      ['✕', 'Remove from route', () => seeds.setRoutePins(s.id, route!.id, route!.pinIds.filter((id) => id !== p.id))],
+    ] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.textContent = label; btn.title = `${title}: ${p.name}`; btn.setAttribute('aria-label', btn.title);
+      btn.disabled = (label === '↑' && index === 0) || (label === '↓' && index === routePins.length - 1);
+      btn.onclick = () => attempt(action);
+      li.append(btn);
+    }
+    routeList.append(li);
+  });
   if (!s.pins.length) pinsEl.innerHTML = '<li class="empty">No pins yet</li>';
   // pins in the dimension on the map first
   const pins = [...s.pins].sort((a, b) => Number(b.dimension === shownDim) - Number(a.dimension === shownDim));
   for (const p of pins) {
     const li = document.createElement('li');
-    li.innerHTML = `<div class="meta"><b></b><small></small></div><button title="Rename">✎</button><button title="Remove">✕</button>`;
-    li.querySelector('b')!.textContent = `📍 ${p.name}`;
+    li.innerHTML = `<div class="meta"><b></b><small></small></div>`;
+    li.querySelector('b')!.textContent = p.name;
     li.querySelector('small')!.textContent = `X ${p.x}, Z ${p.z}${p.dimension === shownDim ? '' : ` · ${DIM_LABEL[p.dimension]}`}`;
     li.onclick = () => goToPin(p);
-    const [ren, del] = li.querySelectorAll('button');
-    ren.onclick = (e) => { e.stopPropagation(); renamePin(s, p); };
-    del.onclick = (e) => { e.stopPropagation(); removePin(s, p); };
+    const color = document.createElement('select');
+    color.className = 'pinColor'; color.setAttribute('aria-label', `Color for ${p.name}`); color.title = `Color for ${p.name}`;
+    const colorNames = ['Pink', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple'];
+    PIN_COLORS.forEach((value, i) => color.add(new Option(colorNames[i], value)));
+    color.value = p.color; color.style.backgroundColor = p.color;
+    color.onclick = (e) => e.stopPropagation();
+    color.onchange = () => attempt(() => seeds.setPinColor(s.id, p.id, color.value as PinColor));
+    li.append(color);
+    const addButton = (text: string, title: string, fn: () => void) => {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.textContent = text; btn.title = `${title}: ${p.name}`; btn.setAttribute('aria-label', btn.title);
+      btn.onclick = (e) => { e.stopPropagation(); fn(); };
+      li.append(btn);
+      return btn;
+    };
+    const add = addButton('+', 'Add to selected route', () => {
+      if (route) attempt(() => seeds.setRoutePins(s.id, route.id, [...route.pinIds, p.id]));
+    });
+    add.disabled = !route || route.dimension !== p.dimension || route.pinIds.includes(p.id);
+    addButton('Copy', 'Copy coordinates', async () => {
+      try {
+        await navigator.clipboard.writeText(`${p.x} ${p.z}`);
+        $('pinStatus').textContent = `Coordinates copied for ${p.name}.`;
+      } catch {
+        $('pinStatus').textContent = `Copy failed. Coordinates: X ${p.x}, Z ${p.z}.`;
+      }
+    }).className = 'routeAction';
+    addButton('✎', 'Rename', () => renamePin(s, p));
+    addButton('✕', 'Remove', () => removePin(s, p));
     pinsEl.append(li);
   }
 }
+routeSelect.onchange = () => { selectedRoute = routeSelect.value || null; renderPins(activeSeed()); };
+$('newRoute').onclick = () => {
+  const s = activeSeed();
+  if (!s || !shownDim) return;
+  const name = prompt(`Name this ${DIM_LABEL[shownDim]} route`, 'Route');
+  if (name === null) return;
+  attempt(() => { selectedRoute = seeds.addRoute(s.id, name, shownDim!).id; });
+};
+$('deleteRoute').onclick = () => {
+  const s = activeSeed(), route = s?.routes.find((r) => r.id === selectedRoute);
+  if (s && route && confirm(`Delete route "${route.name}"? Pins will be kept.`))
+    attempt(() => seeds.removeRoute(s.id, route.id));
+};
 
 // --- nether portal calculator ---
 const owX = $<HTMLInputElement>('owX'), owZ = $<HTMLInputElement>('owZ');
@@ -446,9 +571,11 @@ const structOn = initialShare.structures ?? new Set(STRUCTURES.filter((s) => DEF
 const structEls: Record<DimName, HTMLElement> = { overworld: $('structsOverworld'), nether: $('structsNether'), end: $('structsEnd') };
 const dimNameOf = (d: -1 | 0 | 1 | undefined): DimName => (d === -1 ? 'nether' : d === 1 ? 'end' : 'overworld');
 const structRows = STRUCTURES.map((s) => {
+  const row = document.createElement('div');
+  row.className = 'filterRow';
   const l = document.createElement('label');
   l.className = 'opt';
-  l.dataset.dim = String(s.dim ?? 0);
+  row.dataset.dim = String(s.dim ?? 0);
   if (s.bedrockApprox) l.dataset.approx = '';
   l.innerHTML = `<input type="checkbox"><i style="background:${s.color}"></i><span></span>`;
   l.querySelector('span')!.textContent = `${s.icon} ${s.name}`;
@@ -457,8 +584,9 @@ const structRows = STRUCTURES.map((s) => {
     map.setStructures(availableStructureTypes());
     updateShareUrl();
   };
-  structEls[dimNameOf(s.dim)].append(l);
-  return l;
+  row.append(l);
+  structEls[dimNameOf(s.dim)].append(row);
+  return row;
 });
 let structureMc = versionsFor(edIn.value as Edition).find((v) => v.label === verIn.value)!.mc;
 function availableStructureTypes() {
@@ -472,41 +600,187 @@ function updateStructureFilters(mc: number) {
     const available = isStructureAvailable(s, mc);
     input.disabled = !available;
     input.checked = available && structOn.has(s.type);
-    row.querySelector('span')!.textContent = `${s.icon} ${s.name}`;
-    row.title = available ? '' : `${s.name} is unavailable in the selected generator version.`;
+    const confidence = structureConfidence(s, generated?.edition ?? edIn.value as Edition,
+      !!versionsFor(generated?.edition ?? edIn.value as Edition).find((v) => v.label === (generated?.version ?? verIn.value))?.approximate);
+    const name = row.querySelector('span')!;
+    name.textContent = `${s.icon} ${s.name}`;
+    const detail = document.createElement('small');
+    detail.className = 'confidence';
+    detail.textContent = confidence.level;
+    name.append(detail);
+    row.title = available ? confidence.detail : `${s.name} is unavailable in the selected generator version. ${confidence.detail}`;
   }
   map.setStructures(availableStructureTypes());
 }
 updateStructureFilters(structureMc);
 
+// --- side-by-side structure comparison ---
+const compareStructure = $<HTMLSelectElement>('compareStructure');
+const compareJava = $<HTMLSelectElement>('compareJava');
+const compareBedrock = $<HTMLSelectElement>('compareBedrock');
+compareStructure.innerHTML = STRUCTURES.map((s) => `<option value="${s.type}">${s.icon} ${s.name}</option>`).join('');
+for (const [select, edition] of [[compareJava, 'java'], [compareBedrock, 'bedrock']] as const)
+  select.innerHTML = versionsFor(edition).map((v) => `<option value="${v.label}">${v.label}</option>`).join('');
+let compareGeneration = 0;
+let cancelComparison: (() => void)[] = [];
+$('compareRun').onclick = async () => {
+  if (!generated) { $('compareStatus').textContent = 'Generate a map first.'; return; }
+  if (!$<HTMLInputElement>('compareAck').checked) {
+    $('compareStatus').textContent = 'Acknowledge the Bedrock accuracy warning before comparing.';
+    $<HTMLInputElement>('compareAck').focus();
+    return;
+  }
+  const generation = ++compareGeneration;
+  cancelComparison.forEach((cancel) => cancel());
+  cancelComparison = [];
+  $('compareResults').hidden = true;
+  $('compareStatus').textContent = 'Comparing…';
+  const structure = STRUCTURES.find((s) => s.type === Number(compareStructure.value))!;
+  const center = map.center();
+  const snapshot = { ...generated };
+  const world = { ...seedParts(parseSeed(snapshot.seed)), large: snapshot.large, dim: structure.dim ?? 0,
+    type: structure.type, x: center.x, z: center.z };
+  const selections = [
+    { edition: 'java' as const, version: versionsFor('java').find((v) => v.label === compareJava.value)! },
+    { edition: 'bedrock' as const, version: versionsFor('bedrock').find((v) => v.label === compareBedrock.value)! },
+  ];
+  try {
+    const results = await Promise.all(selections.map(({ edition, version }) => {
+      if (!isStructureAvailable(structure, version.mc)) return Promise.resolve(null);
+      const request = compareStructures({ ...world, edition, mc: version.mc });
+      cancelComparison.push(request.cancel);
+      return request.result;
+    }));
+    if (generation !== compareGeneration) return;
+    cancelComparison = [];
+    const container = $('compareResults');
+    container.replaceChildren();
+    const description = document.createElement('p');
+    description.className = 'hint';
+    description.textContent = `${structure.name} · ${dimNameOf(structure.dim)} · seed ${snapshot.seed} · center X ${center.x}, Z ${center.z} · ±${COMPARISON_RADIUS} blocks${snapshot.large ? ' · large biomes' : ''}.`;
+    const columns = document.createElement('div');
+    columns.className = 'compareColumns';
+    for (const [index, { edition, version }] of selections.entries()) {
+      const section = document.createElement('section');
+      const heading = document.createElement('h4');
+      heading.textContent = `${edition === 'java' ? 'Java' : 'Bedrock'} ${version.label}`;
+      const detail = document.createElement('p');
+      detail.className = 'confidence';
+      const confidence = structureConfidence(structure, edition, !!version.approximate);
+      detail.textContent = `${confidence.level}: ${confidence.detail}`;
+      section.append(heading, detail);
+      const result = results[index];
+      if (!result) {
+        section.append(Object.assign(document.createElement('p'), { textContent: 'Unavailable in this generator.' }));
+      } else if (!result.points.length) {
+        section.append(Object.assign(document.createElement('p'), { textContent: 'No results in this area.' }));
+      } else {
+        const list = document.createElement('ul');
+        for (let i = 0; i < Math.min(result.points.length, 200); i += 2)
+          list.append(Object.assign(document.createElement('li'), { textContent: `X ${result.points[i]}, Z ${result.points[i + 1]}` }));
+        section.append(list);
+        if (result.points.length > 200 || result.truncated)
+          section.append(Object.assign(document.createElement('p'), { className: 'note', textContent: 'Results truncated; only the first 100 are shown.' }));
+      }
+      columns.append(section);
+    }
+    container.append(description, columns);
+    container.hidden = false;
+    $('compareStatus').textContent = '';
+  } catch (error) {
+    if (generation !== compareGeneration) return;
+    cancelComparison.forEach((cancel) => cancel());
+    cancelComparison = [];
+    $('compareStatus').textContent = `Comparison failed: ${error instanceof Error ? error.message : String(error)}`;
+  }
+};
+
 const biomeOn = initialShare.biomes ?? new Set<number>();
-const biomeEl = $('biomes');
+const surfaceBiomes = BIOMES.filter((b) => !b.underground);
 const biomeEls: Record<DimName, HTMLElement> = { overworld: $('biomesOverworld'), nether: $('biomesNether'), end: $('biomesEnd') };
-const biomeRows = BIOMES.filter((b) => !b.underground).map((b) => {
+const biomeRows = surfaceBiomes.map((b) => {
+  const row = document.createElement('div');
+  row.className = 'filterRow';
   const l = document.createElement('label');
   l.className = 'opt';
-  l.dataset.name = b.name.toLowerCase();
-  l.dataset.dim = String(b.dim);
+  row.dataset.dim = String(b.dim);
   l.innerHTML = `<input type="checkbox" ${biomeOn.has(b.id) ? 'checked' : ''}><i style="background:rgb(${b.color})"></i>${b.name}`;
   l.querySelector('input')!.onchange = (e) => {
     (e.target as HTMLInputElement).checked ? biomeOn.add(b.id) : biomeOn.delete(b.id);
     map.setBiomeFilter(new Set(biomeOn));
     updateShareUrl();
   };
-  biomeEls[dimNameOf(b.dim)].append(l);
-  return l;
+  row.append(l);
+  biomeEls[dimNameOf(b.dim)].append(row);
+  return row;
 });
 map.setBiomeFilter(new Set(biomeOn));
-$<HTMLInputElement>('biomeSearch').oninput = (e) => {
-  const q = (e.target as HTMLInputElement).value.toLowerCase();
-  for (const r of biomeRows) r.hidden = !r.dataset.name!.includes(q);
-};
-$('biomeClear').onclick = () => {
-  biomeOn.clear();
-  biomeEl.querySelectorAll('input').forEach((i) => (i.checked = false));
-  map.setBiomeFilter(new Set());
+
+function filterList(prefix: 'struct' | 'biome', items: { id: number; name: string; row: HTMLElement }[]) {
+  let storage: Storage | null = null;
+  try { storage = localStorage; } catch { /* reported by the favorites store */ }
+  const store = createFilterFavorites(storage, `mc-mapper:${prefix}-favorites:v1`, new Set(items.map((item) => item.id)));
+  const status = $(`${prefix}FavoritesStatus`);
+  const search = $<HTMLInputElement>(`${prefix}Search`);
+  const only = $<HTMLInputElement>(`${prefix}FavoritesOnly`);
+  let favorites = new Set<number>();
+  let available = true;
+  const showError = (error: unknown) => {
+    status.textContent = error instanceof Error ? error.message : 'Could not access filter favorites.';
+    status.hidden = false;
+  };
+  try { favorites = store.read(); } catch (error) { available = false; showError(error); }
+  const refresh = () => {
+    for (const item of items) {
+      const favorite = favorites.has(item.id);
+      item.row.hidden = !matchesFilter(item.name, search.value, favorite, only.checked);
+      const button = item.row.querySelector<HTMLButtonElement>('.favorite')!;
+      button.textContent = favorite ? '★' : '☆';
+      button.setAttribute('aria-pressed', String(favorite));
+      button.setAttribute('aria-label', `${favorite ? 'Remove' : 'Add'} ${item.name} ${favorite ? 'from' : 'to'} favorites`);
+    }
+  };
+  for (const item of items) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'favorite';
+    button.disabled = !available;
+    button.onclick = () => {
+      const next = new Set(favorites);
+      if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
+      try {
+        store.write(next);
+        favorites = next;
+        status.hidden = true;
+        refresh();
+      } catch (error) { showError(error); }
+    };
+    item.row.append(button);
+  }
+  search.oninput = only.onchange = refresh;
+  refresh();
+}
+filterList('struct', STRUCTURES.map((s, i) => ({ id: s.type, name: s.name, row: structRows[i] })));
+filterList('biome', surfaceBiomes.map((b, i) => ({ id: b.id, name: b.name, row: biomeRows[i] })));
+
+function setStructures(ids: Iterable<number>) {
+  structOn.clear();
+  for (const id of ids) structOn.add(id);
+  updateStructureFilters(structureMc);
   updateShareUrl();
-};
+}
+$('structDefault').onclick = () => setStructures(STRUCTURES.filter((s) => DEFAULT_ON_KEYS.has(s.key)).map((s) => s.type));
+$('structAll').onclick = () => setStructures(STRUCTURES.filter((s) => isStructureAvailable(s, structureMc)).map((s) => s.type));
+$('structClear').onclick = () => setStructures([]);
+function setBiomes(ids: Iterable<number>) {
+  biomeOn.clear();
+  for (const id of ids) biomeOn.add(id);
+  surfaceBiomes.forEach((b, i) => { biomeRows[i].querySelector('input')!.checked = biomeOn.has(b.id); });
+  map.setBiomeFilter(new Set(biomeOn));
+  updateShareUrl();
+}
+$('biomeAll').onclick = () => setBiomes(surfaceBiomes.map((b) => b.id));
+$('biomeClear').onclick = () => setBiomes([]);
 
 function updateDimStyling() {
   const dim = String(DIM_OF[dimName(dimIn.value)]);
@@ -523,7 +797,7 @@ function setSideOpen(open: boolean) {
 openBtn.onclick = () => setSideOpen(true);
 $('closeSide').onclick = () => setSideOpen(false);
 $('scrim').onclick = () => setSideOpen(false);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setSideOpen(false); if (pinMode) setPinMode(false); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setSideOpen(false); if (pinMode) setPinMode(false); map.setMeasureMode(false); } });
 
 // --- what's new ---
 const changelog = createChangelogSeen(CHANGELOG, seeds.list().length > 0);
@@ -578,6 +852,13 @@ function renderPick(saved = activeSeed()) {
   if (!f) return;
   const def = STRUCTURES.find((s) => s.type === f.type)!;
   el.innerHTML = `<b>${def.icon} ${def.name}</b><br>X ${f.x}, Z ${f.z}<br><code>/tp @s ${f.x} ~ ${f.z}</code>`;
+  if (generated) {
+    const confidence = structureConfidence(def, generated.edition, !!versionsFor(generated.edition).find((v) => v.label === generated!.version)?.approximate);
+    const detail = document.createElement('p');
+    detail.className = 'hint';
+    detail.textContent = `${confidence.level}: ${confidence.detail}`;
+    el.append(detail);
+  }
   if (generated?.edition === 'bedrock')
     el.insertAdjacentHTML('beforeend', '<p class="note">Some Bedrock results remain approximate. Verify in-game before relying on these coordinates.</p>');
   if (def.dim !== 1) el.append(portalPick(structureKey(f.type, f.x, f.z), f, def.dim === -1 ? 'nether' : 'overworld'));
@@ -639,13 +920,56 @@ function portalPick(key: string, f: { x: number; z: number }, from: 'overworld' 
 }
 $('goto').onsubmit = (e) => {
   e.preventDefault();
-  const x = parseInt($<HTMLInputElement>('gx').value), z = parseInt($<HTMLInputElement>('gz').value);
-  if (!isNaN(x) && !isNaN(z)) map.goTo(x, z);
+  const x = parseMapCoordinate($<HTMLInputElement>('gx').value), z = parseMapCoordinate($<HTMLInputElement>('gz').value);
+  if (x === null || z === null) {
+    $('gotoError').textContent = 'Enter X and Z within ±30,000,000.';
+    return;
+  }
+  $('gotoError').textContent = '';
+  map.goTo(x, z);
 };
 $('spawn').onclick = () => map.goToSpawn();
 $('zoomIn').onclick = () => map.zoomBy(2);
 $('zoomOut').onclick = () => map.zoomBy(0.5);
 map.onViewChange = updateShareUrl;
+
+// --- map utilities ---
+const chunkBorders = $<HTMLInputElement>('chunkBorders'), gridOverlay = $<HTMLInputElement>('gridOverlay');
+chunkBorders.onchange = gridOverlay.onchange = () => {
+  map.setOverlays(chunkBorders.checked, gridOverlay.checked);
+};
+map.onScale = (blocks, pixels, chunksVisible) => {
+  $('scaleLabel').textContent = `${blocks.toLocaleString()} blocks`;
+  $('scaleBar').style.width = `${pixels}px`;
+  $('chunkHint').hidden = !chunkBorders.checked || chunksVisible;
+};
+const measureBtn = $<HTMLButtonElement>('measure');
+measureBtn.onclick = () => {
+  const on = measureBtn.getAttribute('aria-pressed') !== 'true';
+  if (on) { setPinMode(false); setSideOpen(false); }
+  map.setMeasureMode(on);
+};
+$('clearMeasure').onclick = () => map.clearMeasurement();
+map.onMeasure = (points, measuring) => {
+  measureBtn.setAttribute('aria-pressed', String(measuring));
+  measureBtn.textContent = measuring ? 'Cancel measuring' : 'Measure distance';
+  const [a, b] = points;
+  $('measureInfo').textContent = b
+    ? `X ${a.x}, Z ${a.z} to X ${b.x}, Z ${b.z}: ${distance(a, b).toLocaleString(undefined, { maximumFractionDigits: 2 })} blocks horizontally.`
+    : measuring ? (a ? `Start: X ${a.x}, Z ${a.z}. Select an end point.` : 'Select the first point on the map.')
+      : 'Measure horizontal distance by selecting two map points.';
+  showPinTip(measuring ? (a ? 'Select the end point · Esc to cancel' : 'Select the first point · Esc to cancel')
+    : b ? $('measureInfo').textContent! : '');
+};
+const counts = $<HTMLDetailsElement>('counts');
+counts.ontoggle = () => map.setStatsEnabled(counts.open);
+map.onStats = (biomes, missing, structures, state) => {
+  const biomeList = [...biomes].sort((a, b) => b[1] - a[1]).map(([id, n]) => `${biomeName(id)}: ${n}`).join(' · ');
+  const structureList = [...structures].sort((a, b) => b[1] - a[1]).map(([type, n]) => `${STRUCTURES.find((s) => s.type === type)?.name ?? `Type ${type}`}: ${n}`).join(' · ');
+  const biomeText = biomeList || 'No loaded samples';
+  const structureText = state === 'loading' ? 'Loading…' : state === 'unavailable' ? 'Unavailable; generate a world or zoom in.' : structureList || 'None';
+  $('countResults').textContent = `Biome samples${missing ? ` (${missing} samples still loading)` : ''}: ${biomeText}. Structures: ${structureText}.`;
+};
 
 function updateShareUrl() {
   if (!generated) return;

@@ -14,7 +14,7 @@ class MemoryStorage implements Storage {
 
 const seed = (id: string, name = id): SavedSeed => ({
   id, name, seed: id, edition: 'java', version: '1.20', dimension: 'overworld',
-  notes: '', visited: [], pins: [], tags: [], rating: null, created_at: 1,
+  notes: '', visited: [], pins: [], routes: [], tags: [], rating: null, created_at: 1,
 });
 const user = { id: '123', login: 'player' };
 const chooseLocal = async () => 'local' as const;
@@ -315,6 +315,21 @@ describe('sync transport', () => {
     expect(store.list()).toEqual([{ ...legacy, tags, rating }]);
   });
 
+  it('recovers legacy local, cloud, and pending snapshots without routes or pin colors', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    const { routes, ...withoutRoutes } = seed('a');
+    const pin = { id: 'p', name: 'Pin', x: 1, z: 2, dimension: 'overworld', created_at: 1 };
+    const legacy = { ...withoutRoutes, pins: [pin] };
+    memory.setItem(KEY, JSON.stringify([legacy]));
+    memory.setItem('mc-mapper:sync-base:123', JSON.stringify({
+      base: [legacy], pending: { revision: 1, local: [legacy], remote: [legacy], target: [legacy], acknowledged: true },
+    }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ revision: 2, seeds: [legacy] })));
+    await syncSeeds(user, store, memory, chooseLocal);
+    expect(store.list()).toEqual([{ ...legacy, pins: [{ ...pin, color: '#ff5c8a' }], routes }]);
+    expect(JSON.parse(memory.getItem('mc-mapper:sync-base:123')!).pending).toBeNull();
+  });
+
   it('stops on malformed local data and stale cloud revisions without replacing local data', async () => {
     const memory = new MemoryStorage(), store = createSeedStore(memory);
     const fetchMock = vi.fn();
@@ -366,6 +381,18 @@ describe('sync transport', () => {
   it('rejects cloud records that would be silently normalized or truncated', async () => {
     const memory = new MemoryStorage(), store = createSeedStore(memory);
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ revision: 1, seeds: [{ ...seed('a'), notes: 'x'.repeat(5001) }] })));
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('invalid or unsupported');
+    expect(store.list()).toEqual([]);
+  });
+
+  it('rejects invalid pin colors and unknown pin data instead of discarding them', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    const pin = { id: 'p', name: 'Pin', x: 1, z: 2, dimension: 'overworld', created_at: 1 };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json({ revision: 1, seeds: [{ ...seed('a'), pins: [{ ...pin, color: 'invalid' }] }] }))
+      .mockResolvedValueOnce(json({ revision: 1, seeds: [{ ...seed('a'), pins: [{ ...pin, future: true }] }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('invalid or unsupported');
     await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('invalid or unsupported');
     expect(store.list()).toEqual([]);
   });
