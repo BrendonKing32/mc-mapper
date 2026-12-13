@@ -27,11 +27,18 @@
       <label id="bedrockAckWrap" class="check" hidden><input type="checkbox" id="bedrockAck" /> I understand some Bedrock results are approximate.</label>
     </form>
     <details open><summary>Saved seeds</summary>
-      <p class="hint">Stored in this browser only. Export to back up or move them to another device.</p>
+      <p class="hint">Stored in this browser only. Import or export JSON collections to share them.</p>
       <p id="savedMsg" class="note" role="status" hidden></p>
+      <label>Search seeds and tags <input id="seedSearch" type="search" placeholder="Name, seed, or tag" /></label>
+      <label>Sort by <select id="seedSort"><option value="recent">Newest</option><option value="name">Name</option><option value="rating">My rating</option></select></label>
+      <p class="hint">Select Compare on saved seeds to see their details side by side. Ratings are your own, from 1 to 5.</p>
       <ul id="saved" class="list"></ul>
       <div class="row"><button type="button" id="exportSeeds" class="alt">Export</button><button type="button" id="importBtn" class="alt">Import</button></div>
       <input type="file" id="importSeeds" accept="application/json,.json" hidden />
+      <div id="comparison" hidden>
+        <h4>Compare selected seeds</h4>
+        <div class="compareScroll"><table id="compareTable"></table></div>
+      </div>
     </details>
     <details open><summary>Notes</summary>
       <p id="notesHint" class="hint">Save this seed to add notes and mark structures as visited.</p>
