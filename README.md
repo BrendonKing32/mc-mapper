@@ -1,10 +1,11 @@
 # MC Mapper
 
-Minecraft seed mapper for Cloudflare Workers (static assets). Enter a seed, get a pannable/zoomable Overworld biome map with structure markers, biome and structure filters, and saved seeds stored in your browser.
+Minecraft seed mapper for Cloudflare Workers. Enter a seed, get a pannable/zoomable Overworld biome map with structure markers, biome and structure filters, and saved seeds stored in your browser.
 
 - **Generation** runs in the browser: [cubiomes](https://github.com/Cubitect/cubiomes) (MIT, vendored in `vendor/cubiomes`) compiled to WASM (`public/wasm/cubiomes.wasm`, committed) and run in two Web Workers (tiles / structures).
 - **Offline and installable**: on HTTPS (or localhost), wait for "Available offline" after the first online visit. The app, generator workers, and WASM then work without a connection, and supported browsers can install it from their menu. Storage eviction or clearing site data requires another online visit. Updates download in the background and apply after all MC Mapper tabs are closed; saved seeds remain in browser storage.
-- **Saved seeds** live in the browser's `localStorage` (`src/storage.ts`). There is no server, so nobody else can see or change them, but they don't sync between browsers or devices. Use **Export** to download them as JSON and **Import** to load that file elsewhere. If the browser refuses to save (storage full, disabled, private mode), the sidebar shows the reason.
+- **Saved seeds** live in the browser's `localStorage` (`src/storage.ts`). They stay local unless you opt in to GitHub sign-in and sync. Use **Export** to download a JSON backup and **Import** to load it elsewhere. If browser storage is unavailable or full, the sidebar shows the reason.
+- **Optional cloud sync** copies saved seeds, notes, visited structures, pins, routes, tags and ratings to the signed-in GitHub account. Sync and sign-in require a connection; local seeds remain available offline. After sign-in it syncs on changes and reconnect and checks for cloud updates every 30 seconds while the page is visible; **Sync now** retries manually. Initial sync combines both collections; subsequent deletions sync to other devices. If the same seed is changed on both sides, or an interrupted upload cannot be confirmed after later cloud changes, choose which version to keep or cancel; after cancellation use **Sync now** to resume. Sign-out leaves local and cloud data intact. Signing into a different account syncs this browser's local seeds to that account, so use care on shared devices. Keep exports as backups.
 - **Seed browser**: search names, seed values and tags; add comma-separated tags and an optional personal rating (1–5); sort by name or rating; and select seeds to compare their saved details side by side. Tags and ratings are included in exported collections, along with notes, visits and pins, so share files only when comfortable sharing those details. Import merges exports by record ID and leaves existing records unchanged.
 - **Notes and visited structures** belong to a saved seed: once the seed on the map is saved, the sidebar's **Notes** box saves as you type, and clicking a structure lets you **Mark visited** (shown with a green check; **Hide visited** removes them from the map). They are included in Export/Import.
 - **Pins and routes** belong to a saved seed: tap the map's 📍 button then the map (or right-click) to drop a named pin. The **Pins** list can jump to a pin, copy its X/Z coordinates, and change its color. Create a route in the current dimension, then use `+` on pins to add them in order; reorder or remove stops in the route list. The selected route is drawn on the map in its dimension. Pins and routes are included in Export/Import.
@@ -25,12 +26,23 @@ npm test
 npm run build && npm run preview
 ```
 Offline caching is enabled in the production build, not the Vite development server.
+For the local Worker/D1 and offline browser regression, run `npm run build && npm run test:browser` with Node.js 22+ and Chrome or Chromium installed. Set `CHROME_PATH` if the browser is not in a standard location.
 
 ## Deploy
 ```
 npm run deploy          # wrangler deploy (builds first, then uploads dist/ as Worker static assets)
 ```
-It's a static site served from Workers static assets (`wrangler.toml`): no Worker script, database or bindings to set up. With Cloudflare Workers Builds connected to the repo, set the **build command** to `npm run build` (Workers Builds ignores `[build]` in `wrangler.toml`, and without it `dist/` doesn't exist), set the **production branch** to `main`, and keep the default deploy commands (`npx wrangler deploy` for `main`, `npx wrangler preview` for other branches; the latter needs the `[previews]` block in `wrangler.toml`).
+The Worker serves the static assets and optional sync API (`wrangler.toml`). Without sync configuration the map and local backups work normally, and the sync control reports that the service is unavailable. With Cloudflare Workers Builds connected to the repo, set the **build command** to `npm run build` (Workers Builds ignores `[build]` in `wrangler.toml`), set the **production branch** to `main`, and keep the default deploy commands (`npx wrangler deploy` for `main`, `npx wrangler preview` for other branches).
+
+### Configure cloud sync
+
+1. Create a GitHub OAuth app with the deployed site's HTTPS homepage and callback URL `https://YOUR-HOST/auth/github/callback`. Use a separate OAuth app, Worker configuration, and D1 database for preview deployments; do not share production data with previews.
+2. Create a D1 database with `npx wrangler d1 create mc-mapper`. Uncomment the D1 block in `wrangler.toml`, replacing the placeholder with the returned database ID. Apply the schema with `npx wrangler d1 migrations apply mc-mapper --remote`.
+3. Configure `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` as Worker secrets with `npx wrangler secret put GITHUB_CLIENT_ID` and `npx wrangler secret put GITHUB_CLIENT_SECRET`. Set them for each deployment environment separately; never commit their values. Deploy the Worker.
+
+The Worker stores account IDs, login names, hashed session tokens and the latest seed collection in D1; it does not persist GitHub access tokens. Seed data stays in the account until deleted and synced; signing out does not delete it. To remove synced seeds, delete them while signed in and sync on each device before signing out. Cloudflare's own backup and recovery retention may outlive application-level deletion. GitHub OAuth and D1 must be configured before sign-in works. Cloud sync requires a browser with Web Locks support to coordinate tabs; local-only use does not.
+
+Worker API tests require a Node.js version with `node:sqlite` and TypeScript stripping: `node --test worker/index.check.mjs`.
 
 ## Rebuild the WASM
 `npm run wasm` (downloads wasi-sdk for macOS or Linux, ARM64 or x86-64, into `.cache/`; no Emscripten needed). Set `WASI_SDK_PATH` to use an existing SDK. Wrapper: `wasm/wrapper.c`.

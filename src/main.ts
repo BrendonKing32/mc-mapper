@@ -13,6 +13,8 @@ import { readSharedMapState, writeSharedMapState } from './map/share';
 import { distance, parseMapCoordinate } from './map/utilities';
 import { parseCoord, toNether, toOverworld } from './portal';
 import { parseSeed, seedParts } from './seed';
+import { createNotesDraft } from './notes-draft';
+import { getSyncUser, signOut, startSyncPolling, SyncError, syncSeeds, withSyncLock, type Conflict, type SyncUser } from './sync';
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   const status = document.getElementById('offlineStatus')!;
@@ -106,7 +108,7 @@ function generate(at: { x: number; z: number } | null = null, sharedView?: { cx:
   }
   const mc = versionsFor(edition).find((v) => v.label === verIn.value)!.mc;
   const { lo, hi } = seedParts(parseSeed(seedIn.value));
-  saveNotes();
+  if (!saveNotes()) return false;
   if (generated && shownDim) dimensionViews.remember(shownDim, map.getRememberableView());
   generated = { seed: seedIn.value.trim(), edition, version: verIn.value, large: largeIn.checked };
   dimensionViews.changeWorld(JSON.stringify(generated));
@@ -124,10 +126,17 @@ function generate(at: { x: number; z: number } | null = null, sharedView?: { cx:
 $('seedForm').onsubmit = (e) => { e.preventDefault(); if (generate()) setSideOpen(false); };
 dimIn.onchange = () => updateDimStyling();
 
-// --- saved seeds (this browser only) ---
+// --- saved seeds ---
 const seeds = createSeedStore();
 const savedEl = $('saved');
 const savedMsg = $('savedMsg');
+let syncUser: SyncUser | null = null;
+let syncBusy = false, syncPending = false, syncPaused = false, syncTimer = 0;
+function scheduleSync() {
+  if (!syncUser || syncPaused) return;
+  clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(() => { void runSync(); }, 1500);
+}
 const seedSearch = $<HTMLInputElement>('seedSearch');
 const seedSort = $<HTMLSelectElement>('seedSort');
 const compared = new Set<string>();
@@ -141,6 +150,7 @@ function attempt(fn: () => void, refresh = true) {
   try {
     fn();
     showSavedMsg('');
+    scheduleSync();
   } catch (e) {
     showSavedMsg(e instanceof StorageError ? e.message : 'Something went wrong saving seeds.', true);
   }
@@ -196,6 +206,7 @@ let generated: { seed: string; edition: Edition; version: string; large: boolean
 /** The saved seed whose notes are in the textarea, so typed text is never saved onto a different seed. */
 let notesOwner: string | null = null;
 const notesIn = $<HTMLTextAreaElement>('notes');
+const notesDraft = createNotesDraft();
 const hideVisitedIn = $<HTMLInputElement>('hideVisited');
 let selected: { type: number; x: number; z: number } | null = null;
 let notesTimer = 0;
@@ -213,30 +224,54 @@ function activeSeed(list = seeds.list()): SavedSeed | null {
 }
 function refreshActive(list = seeds.list()) {
   const s = activeSeed(list);
+  const orphanedDraft = !!notesOwner && s?.id !== notesOwner && notesDraft.isDirty(notesIn.value);
   activeId = s?.id ?? null;
-  $('notesHint').hidden = !!s;
-  $('notesPanel').hidden = !s;
-  if (s) {
+  $('notesHint').hidden = !!s || orphanedDraft;
+  $('notesPanel').hidden = !s && !orphanedDraft;
+  if (orphanedDraft) {
+    $('notesFor').textContent = 'Unsaved notes for another seed';
+    showSavedMsg('Your notes have unsaved changes. Copy them before leaving.', true);
+  } else if (s) {
     $('notesFor').textContent = s.name;
     $('visitedCount').textContent = `${s.visited.length} visited · ${s.pins.length} pin${s.pins.length === 1 ? '' : 's'}`;
-    // don't clobber what the user is typing
-    if (s.id !== notesOwner || document.activeElement !== notesIn) notesIn.value = s.notes;
+    notesIn.value = notesDraft.refresh(s.id, s.notes, notesIn.value);
+  } else {
+    notesIn.value = notesDraft.refresh(null, '', notesIn.value);
   }
-  notesOwner = s?.id ?? null;
+  if (!orphanedDraft) notesOwner = s?.id ?? null;
   map.setVisited(new Set(s?.visited ?? []), hideVisitedIn.checked);
   map.setPins(s && shownDim ? s.pins.filter((p) => p.dimension === shownDim) : []);
   renderPins(s);
   renderPick(s);
 }
-function saveNotes() {
+function saveNotes(): boolean {
   clearTimeout(notesTimer);
   const s = seeds.list().find((x) => x.id === notesOwner);
-  if (!s || s.notes === notesIn.value) return;
+  if (!notesDraft.isDirty(notesIn.value)) return true;
+  if (!s) {
+    showSavedMsg('This seed was removed elsewhere. Copy your unsaved notes before leaving.', true);
+    return false;
+  }
+  if (notesDraft.hasConflict(s.notes, notesIn.value)) {
+    const choice = prompt('Notes changed elsewhere. Type "device" to keep your draft, or "saved" to use the other version. Cancel keeps your draft unsaved.');
+    if (choice?.trim().toLowerCase() === 'saved') {
+      notesIn.value = notesDraft.accept(s.id, s.notes);
+      return true;
+    }
+    if (choice?.trim().toLowerCase() !== 'device') {
+      showSavedMsg('Your notes conflict with a newer version; your draft is not saved.', true);
+      return false;
+    }
+  }
+  if (s.notes === notesIn.value) { notesDraft.saved(notesIn.value); return true; }
   // no list rebuild: this runs on blur, and replacing the rows would swallow the click that caused it
   attempt(() => seeds.setNotes(s.id, notesIn.value), false);
+  const saved = seeds.list().find((seed) => seed.id === s.id)?.notes === notesIn.value;
+  if (saved) notesDraft.saved(notesIn.value);
   renderComparison(seeds.list().filter((seed) => compared.has(seed.id)));
   const row = savedEl.querySelector<HTMLElement>(`li[data-id="${s.id}"]`);
   if (row) row.title = notesIn.value;
+  return saved;
 }
 notesIn.oninput = () => { clearTimeout(notesTimer); notesTimer = window.setTimeout(saveNotes, 500); };
 notesIn.onblur = saveNotes;
@@ -289,7 +324,7 @@ function savedRow(s: SavedSeed) {
   return li;
 }
 function load(s: { id?: string; seed: string; edition: Edition; version: string; dimension?: string }, sharedView?: { cx: number; cz: number; zoom: number }): boolean {
-  saveNotes();
+  if (!saveNotes()) return false;
   if (s.id) activeId = s.id;
   seedIn.value = s.seed; edIn.value = s.edition; fillVersions(currentVersionLabel(s.version));
   dimIn.value = dimName(s.dimension);
@@ -300,7 +335,7 @@ $('save').onclick = () => {
   if (!seedIn.value.trim()) return;
   const name = prompt('Name for this seed', seedIn.value.trim());
   if (name === null) return;
-  saveNotes();
+  if (!saveNotes()) return;
   attempt(() => activeId = seeds.add({ name: name.trim() || seedIn.value.trim(), seed: seedIn.value.trim(), edition: edIn.value as Edition, version: verIn.value, dimension: dimName(dimIn.value), notes: '' }).id);
   // show the saved world so its notes and visits apply to what's on the map
   if (generated?.seed !== seedIn.value.trim() || generated?.edition !== edIn.value || generated?.version !== verIn.value) generate();
@@ -965,6 +1000,110 @@ $<HTMLButtonElement>('copyLink').onclick = async () => {
   }
 };
 
+// --- optional account sync ---
+const syncStatus = $('syncStatus');
+const syncSignIn = $<HTMLButtonElement>('syncSignIn');
+const syncNow = $<HTMLButtonElement>('syncNow');
+const syncSignOut = $<HTMLButtonElement>('syncSignOut');
+const conflictDialog = $<HTMLDialogElement>('syncConflict');
+
+function syncControls() {
+  syncSignIn.hidden = !!syncUser;
+  syncNow.hidden = !syncUser;
+  syncSignOut.hidden = !syncUser;
+  syncSignIn.disabled = syncNow.disabled = syncSignOut.disabled = syncBusy;
+}
+
+function resolveConflict(conflict: Conflict): Promise<'local' | 'cloud' | null> {
+  $('syncConflictHint').textContent = conflict.reason === 'uncertain-upload'
+    ? 'A previous upload may not have completed, and cloud data changed afterward. Choose which version to keep. A deleted version is shown as “Deleted”. Cancel leaves both sides unchanged.'
+    : 'Choose which version to keep. A deleted version is shown as “Deleted”. Cancel leaves both sides unchanged.';
+  $('syncLocal').textContent = conflict.local ? JSON.stringify(conflict.local, null, 2) : 'Deleted';
+  $('syncCloud').textContent = conflict.cloud ? JSON.stringify(conflict.cloud, null, 2) : 'Deleted';
+  return new Promise((resolve) => {
+    let choice: 'local' | 'cloud' | null = null;
+    $('syncKeepLocal').onclick = () => { choice = 'local'; conflictDialog.close(); };
+    $('syncKeepCloud').onclick = () => { choice = 'cloud'; conflictDialog.close(); };
+    $('syncCancel').onclick = () => conflictDialog.close();
+    conflictDialog.onclose = () => resolve(choice);
+    conflictDialog.showModal();
+  });
+}
+
+function flushNotesForSync() {
+  if (!saveNotes()) throw new SyncError('Sync paused until your unsaved notes are resolved. Select Sync now to retry.', 'cancelled');
+  const saved = seeds.list().find((s) => s.id === notesOwner);
+  if (saved && saved.notes !== notesIn.value) throw new StorageError('Could not save your notes; sync stopped.');
+}
+
+async function runSync() {
+  if (!syncUser) return;
+  if (syncBusy) { syncPending = true; return; }
+  syncBusy = true;
+  syncControls();
+  syncStatus.textContent = 'Syncing…';
+  try {
+    const user = syncUser;
+    await withSyncLock(navigator.locks, () => syncSeeds(user, seeds, localStorage, resolveConflict, flushNotesForSync));
+    refreshSaved();
+    syncStatus.textContent = `Synced with GitHub as ${syncUser.login}.`;
+  } catch (e) {
+    if (e instanceof SyncError && e.reason === 'cancelled') { syncPaused = true; syncPending = false; clearTimeout(syncTimer); }
+    if (e instanceof SyncError && (e.reason === 'session' || e.reason === 'account')) {
+      syncUser = null;
+      syncPending = false;
+      clearTimeout(syncTimer);
+    }
+    syncStatus.textContent = e instanceof Error ? e.message : 'Cloud sync failed.';
+  } finally {
+    syncBusy = false;
+    syncControls();
+    if (syncPending) { syncPending = false; scheduleSync(); }
+  }
+}
+
+syncSignIn.onclick = () => { location.assign('/auth/github'); };
+syncNow.onclick = () => { syncPaused = false; void runSync(); };
+syncSignOut.onclick = async () => {
+  syncBusy = true;
+  syncControls();
+  try {
+    if (!syncUser) return;
+    await signOut(syncUser);
+    syncUser = null;
+    clearTimeout(syncTimer);
+    syncStatus.textContent = 'Signed out. Seeds remain on this device and in your account.';
+  } catch (e) {
+    if (e instanceof SyncError && (e.reason === 'session' || e.reason === 'account')) syncUser = null;
+    syncStatus.textContent = e instanceof Error ? e.message : 'Could not sign out.';
+  } finally {
+    syncBusy = false;
+    syncControls();
+  }
+};
+async function initSync() {
+  try {
+    const url = new URL(location.href);
+    const authError = url.searchParams.get('auth_error');
+    if (authError) {
+      url.searchParams.delete('auth_error');
+      history.replaceState(null, '', url);
+    }
+    syncUser = await getSyncUser();
+    syncControls();
+    if (authError) syncStatus.textContent = `GitHub sign-in failed (${authError}). Please try again.`;
+    else if (syncUser) await runSync();
+    else syncStatus.textContent = 'Not signed in. Your seeds stay on this device.';
+  } catch (e) {
+    syncStatus.textContent = e instanceof Error ? `Cloud sync unavailable: ${e.message}` : 'Cloud sync unavailable.';
+  }
+}
+window.addEventListener('online', scheduleSync);
+startSyncPolling(() => !!syncUser && !syncPaused && navigator.onLine, scheduleSync);
+window.addEventListener('storage', (event) => {
+  if (event.key === 'mc-mapper:seeds:v1') { refreshSaved(); scheduleSync(); }
+});
+
 // --- boot: seed from URL, else first saved ---
 refreshSaved();
 const q = new URLSearchParams(location.search);
@@ -974,3 +1113,4 @@ else {
   largeIn.checked = initialShare.large ?? false;
   load({ seed: q.get('seed')!, edition: (q.get('edition') as Edition) || 'java', version: q.get('version') || '', dimension: q.get('dimension') || '' }, initialShare.view);
 }
+void initSync();

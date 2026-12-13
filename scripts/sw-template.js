@@ -2,7 +2,8 @@ const assets = __PRECACHE_ASSETS__;
 const prefix = `mc-mapper:${self.registration.scope}:`;
 const cacheName = `${prefix}__PRECACHE_VERSION__`;
 const assetUrls = new Set(assets.map(({ path }) => new URL(path, self.registration.scope).href));
-const indexUrl = new URL('index.html', self.registration.scope).href;
+const indexUrl = new URL('./', self.registration.scope).href;
+const indexPath = new URL('index.html', self.registration.scope).pathname;
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -31,8 +32,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   const scope = new URL(self.registration.scope);
   if (url.origin !== scope.origin) return;
+  if (/^\/(?:api|auth)(?:\/|$)/.test(url.pathname)) return;
   const isNavigation = request.mode === 'navigate' &&
-    (url.pathname === scope.pathname || url.pathname === new URL(indexUrl).pathname);
+    (url.pathname === scope.pathname || url.pathname === indexPath);
   url.search = '';
   url.hash = '';
   const key = isNavigation ? indexUrl : url.href;

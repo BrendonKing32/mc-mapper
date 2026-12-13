@@ -6,6 +6,15 @@ export type ChangelogEntry = { id: string; date: string; title: string; items: s
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-12-cloud-seed-sync',
+    date: '2026-12-12',
+    title: 'Optional cloud seed sync',
+    items: [
+      'Sign in with GitHub to sync saved seeds, notes, visited structures, pins, routes, tags and ratings between devices when cloud sync is configured.',
+      'Conflicting changes are yours to resolve. Local storage and JSON export/import remain available without signing in.',
+    ],
+  },
+  {
     id: '2026-12-12-offline',
     date: '2026-12-12',
     title: 'Offline and installable',
@@ -75,7 +84,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     title: 'Compare saved seeds',
     items: [
       'Search and tag saved seeds, give them a personal rating, and compare selected seeds side by side.',
-      'Export and import collections with tags and ratings. Collections stay local unless you share the file.',
+      'Export and import collections with tags and ratings. Collections stay local unless you sync or share the file.',
     ],
   },
   {

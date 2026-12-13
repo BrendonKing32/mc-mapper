@@ -14,7 +14,7 @@ async function files(dir) {
 
 const paths = (await files(dist)).filter((path) => path !== join(dist, 'sw.js')).sort();
 const assets = await Promise.all(paths.map(async (path) => ({
-  path: relative(dist, path).split(sep).join('/'),
+  path: path === join(dist, 'index.html') ? './' : relative(dist, path).split(sep).join('/'),
   integrity: `sha256-${createHash('sha256').update(await readFile(path)).digest('base64')}`,
 })));
 const template = await readFile('scripts/sw-template.js', 'utf8');
