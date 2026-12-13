@@ -15,6 +15,61 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
   },
   {
+    id: '2026-12-12-generator-26-4',
+    date: '2026-12-12',
+    title: 'Java 26.2+ generation',
+    items: [
+      'Java 26.2, 26.3 and 26.4 now use versioned Cubiomes generation data; Dappled Forest and Abandoned Camp markers are available from 26.3.',
+      'Sulfur and ice cave biomes are included in generator data but remain hidden because the map displays surface biomes only.',
+      'Bedrock 26.52 remains an explicitly approximate mapping based on Java 26.1.2 generation.',
+    ],
+  },
+  {
+    id: '2026-12-12-bedrock-confidence',
+    date: '2026-12-12',
+    title: 'Structure confidence and edition comparison',
+    items: [
+      'Structure filters and marker details explain the evidence and limitations behind each prediction.',
+      'Compare Java and Bedrock structure coordinates side by side around the map center, with separately selected versions.',
+    ],
+  },
+  {
+    id: '2026-12-12-map-utilities',
+    date: '2026-12-12',
+    title: 'Map utilities',
+    items: [
+      'Toggle chunk borders and an adaptive grid, use the scale bar, or measure horizontal distances between map points.',
+      'View sampled biome and visible structure counts, and jump to validated X/Z coordinates.',
+    ],
+  },
+  {
+    id: '2026-12-12-waypoint-routes',
+    date: '2026-12-12',
+    title: 'Waypoint routes',
+    items: [
+      'Color your pins and copy their coordinates from the sidebar.',
+      'Create routes from pins in the same dimension, reorder stops, and see the selected route on the map. Routes are saved and included in exports.',
+    ],
+  },
+  {
+    id: '2026-12-12-dimension-views',
+    date: '2026-12-12',
+    title: 'Dimension navigation',
+    items: [
+      'The map remembers its center and zoom separately in the Overworld, Nether and End while the page is open.',
+      'Pin and portal jumps still take you directly to their destination.',
+    ],
+  },
+  {
+    id: '2026-12-12-searchable-filters',
+    date: '2026-12-12',
+    title: 'Searchable filters and favorites',
+    items: [
+      'Search structure and biome filters, use selection shortcuts, and star favorites for quick access.',
+      'Favorites stay in this browser; shared links continue to include the active filters.',
+    ],
+  },
+  {
     id: '2026-12-12-seed-browser',
     date: '2026-12-12',
     title: 'Compare saved seeds',

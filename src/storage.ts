@@ -2,24 +2,29 @@ import { currentVersionLabel, type Edition } from './data/versions';
 
 export type Dimension = 'overworld' | 'nether' | 'end';
 /** A spot the user marked on the map, in one dimension of a saved seed. */
-export type Pin = { id: string; name: string; x: number; z: number; dimension: Dimension; created_at: number };
+export const PIN_COLORS = ['#ff5c8a', '#ffb84d', '#f4e04d', '#4cc38a', '#55b9ff', '#bd8cff'] as const;
+export type PinColor = typeof PIN_COLORS[number];
+export type Pin = { id: string; name: string; x: number; z: number; dimension: Dimension; color: PinColor; created_at: number };
+export type Route = { id: string; name: string; dimension: Dimension; pinIds: string[]; created_at: number };
 export type SavedSeed = {
   id: string; name: string; seed: string; edition: Edition; version: string; dimension: Dimension; notes: string;
   /** Structures marked as visited, as `structureKey()` strings. */
   visited: string[];
   pins: Pin[];
+  routes: Route[];
   tags: string[];
   rating: number | null;
   created_at: number;
 };
-export type NewSeed = Omit<SavedSeed, 'id' | 'created_at' | 'visited' | 'pins' | 'tags' | 'rating'> & {
-  visited?: string[]; pins?: Pin[]; tags?: string[]; rating?: number | null;
+export type NewSeed = Omit<SavedSeed, 'id' | 'created_at' | 'visited' | 'pins' | 'routes' | 'tags' | 'rating'> & {
+  visited?: string[]; pins?: Pin[]; routes?: Route[]; tags?: string[]; rating?: number | null;
 };
 
 export const MAX_NOTES = 5000;
 export const MAX_VISITED = 5000;
 export const MAX_PINS = 1000;
 export const MAX_PIN_NAME = 60;
+export const MAX_ROUTES = 100;
 export const MAX_TAGS = 20;
 export const MAX_TAG_LENGTH = 30;
 /** Minecraft's world border; pins outside it are dropped. */
@@ -59,6 +64,7 @@ function normalizePin(v: unknown): Pin | null {
     name: pinName(o.name) || 'Pin',
     x, z,
     dimension: dimension(o.dimension),
+    color: PIN_COLORS.find((color) => color === o.color) ?? PIN_COLORS[0],
     created_at: typeof o.created_at === 'number' && Number.isFinite(o.created_at) ? o.created_at : Date.now(),
   };
 }
@@ -71,6 +77,27 @@ export function normalize(v: unknown): SavedSeed | null {
   const version = currentVersionLabel(str(o.version, 40));
   if (!seed || !version || typeof o.id !== 'string' || !o.id) return null;
   const seen = new Set<string>(); // pin ids
+  const pins = Array.isArray(o.pins)
+    ? o.pins.map(normalizePin).filter((p): p is Pin => !!p && !seen.has(p.id) && !!seen.add(p.id)).slice(0, MAX_PINS)
+    : [];
+  const routeIds = new Set<string>();
+  const routes: Route[] = [];
+  if (Array.isArray(o.routes)) for (const value of o.routes) {
+    if (!value || typeof value !== 'object') continue;
+    const r = value as Record<string, unknown>;
+    if (typeof r.id !== 'string' || !r.id) continue;
+    const id = r.id.slice(0, 100);
+    if (routeIds.has(id)) continue;
+    routeIds.add(id);
+    const dim = dimension(r.dimension);
+    const valid = new Set(pins.filter((p) => p.dimension === dim).map((p) => p.id));
+    const pinIds = Array.isArray(r.pinIds)
+      ? [...new Set(r.pinIds.filter((pinId): pinId is string => typeof pinId === 'string' && valid.has(pinId)))].slice(0, MAX_PINS)
+      : [];
+    routes.push({ id, name: pinName(r.name) || 'Route', dimension: dim, pinIds,
+      created_at: typeof r.created_at === 'number' && Number.isFinite(r.created_at) ? r.created_at : Date.now() });
+    if (routes.length >= MAX_ROUTES) break;
+  }
   return {
     id: o.id,
     name: str(o.name, 100).trim() || seed,
@@ -82,9 +109,8 @@ export function normalize(v: unknown): SavedSeed | null {
     visited: Array.isArray(o.visited)
       ? [...new Set(o.visited.filter((k): k is string => typeof k === 'string' && KEY_RE.test(k)))].slice(0, MAX_VISITED)
       : [],
-    pins: Array.isArray(o.pins)
-      ? o.pins.map(normalizePin).filter((p): p is Pin => !!p && !seen.has(p.id) && !!seen.add(p.id)).slice(0, MAX_PINS)
-      : [],
+    pins,
+    routes,
     tags: normalizeTags(o.tags),
     rating: normalizeRating(o.rating),
     created_at: typeof o.created_at === 'number' && Number.isFinite(o.created_at) ? o.created_at : Date.now(),
@@ -178,8 +204,36 @@ export function createSeedStore(storage: Storage | null = defaultStorage()) {
     renamePin(id: string, pinId: string, name: string) {
       write(list().map((s) => (s.id !== id ? s : { ...s, pins: s.pins.map((p) => (p.id === pinId ? { ...p, name: pinName(name) || p.name } : p)) })));
     },
+    setPinColor(id: string, pinId: string, color: PinColor) {
+      if (!PIN_COLORS.includes(color)) throw new StorageError('Choose a valid pin color.');
+      write(list().map((s) => (s.id !== id ? s : { ...s, pins: s.pins.map((p) => p.id === pinId ? { ...p, color } : p) })));
+    },
     removePin(id: string, pinId: string) {
-      write(list().map((s) => (s.id !== id ? s : { ...s, pins: s.pins.filter((p) => p.id !== pinId) })));
+      write(list().map((s) => (s.id !== id ? s : { ...s, pins: s.pins.filter((p) => p.id !== pinId),
+        routes: s.routes.map((r) => ({ ...r, pinIds: r.pinIds.filter((p) => p !== pinId) })) })));
+    },
+    addRoute(id: string, name: string, dim: Dimension): Route {
+      const route: Route = { id: crypto.randomUUID(), name: pinName(name) || 'Route', dimension: dim, pinIds: [], created_at: Date.now() };
+      write(list().map((s) => {
+        if (s.id !== id) return s;
+        if (s.routes.length >= MAX_ROUTES) throw new StorageError(`You can have at most ${MAX_ROUTES} routes per seed.`);
+        return { ...s, routes: [...s.routes, route] };
+      }));
+      return route;
+    },
+    removeRoute(id: string, routeId: string) {
+      write(list().map((s) => s.id !== id ? s : { ...s, routes: s.routes.filter((r) => r.id !== routeId) }));
+    },
+    setRoutePins(id: string, routeId: string, pinIds: string[]) {
+      write(list().map((s) => {
+        if (s.id !== id) return s;
+        const route = s.routes.find((r) => r.id === routeId);
+        if (!route) throw new StorageError('Route not found.');
+        const valid = new Set(s.pins.filter((p) => p.dimension === route.dimension).map((p) => p.id));
+        if (pinIds.length > MAX_PINS || new Set(pinIds).size !== pinIds.length || pinIds.some((p) => !valid.has(p)))
+          throw new StorageError('Route pins must be unique and in the same dimension.');
+        return { ...s, routes: s.routes.map((r) => r.id === routeId ? { ...r, pinIds: [...pinIds] } : r) };
+      }));
     },
     remove(id: string) {
       write(list().filter((s) => s.id !== id));

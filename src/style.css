@@ -34,12 +34,29 @@ ul.list { list-style:none; margin:0; padding:0; }
 .list .meta { flex:1; min-width:0; } .list .meta b, .list .meta small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .list small { color:var(--muted); } .list button { flex:none; padding:2px 7px; background:transparent; color:var(--muted); }
 .list li.empty { color:var(--muted); cursor:default; } .list li.empty:hover { background:none; }
-.opt { display:flex; align-items:center; gap:7px; padding:2px 0; font-size:13px; color:var(--text); }
+#pinsPanel h4 { margin:12px 0 6px; }
+#pins li { flex-wrap:wrap; }
+#pins li .meta { flex-basis:100%; }
+#pinsPanel select.pinColor { width:32px; flex:none; margin:0; padding:2px; color:transparent; }
+#pinsPanel select.pinColor option { color:var(--text); background:var(--panel); }
+#pinsPanel .routeAction { font-size:12px; }
+#routePins li { cursor:default; }
+.filterRow { display:flex; align-items:center; }
+.filterRow[hidden] { display:none; }
+.opt { display:flex; align-items:center; gap:7px; padding:2px 0; margin:0; font-size:13px; color:var(--text); }
 .opt i { width:12px; height:12px; border-radius:3px; display:inline-block; border:1px solid #0006; flex:none; }
-.opt.otherDim { opacity:.4; }
+.filterRow.otherDim { opacity:.4; }
+.favorite { flex:none; padding:2px 6px; background:transparent; color:var(--muted); font-size:18px; line-height:1; }
+.favorite[aria-pressed=true] { color:#e0b050; }
+.filterActions { margin-bottom:6px; }
 body[data-edition=bedrock] .opt[data-approx]::after { content:'≈ approx.'; color:#e0b050; font-size:11px; }
 .filterGroup h4 { margin:8px 0 3px; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:600; }
 .filterGroup:first-of-type h4 { margin-top:0; }
+.confidence { display:block; font-size:11px; color:var(--muted); line-height:1.35; }
+.compareColumns { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+.compareColumns section { min-width:0; }
+.compareColumns h4 { margin:6px 0; }
+.compareColumns ul { margin:4px 0; padding-left:18px; max-height:220px; overflow:auto; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 #biomes { max-height:300px; overflow-y:auto; margin-top:6px; }
 main { flex:1; position:relative; min-width:0; }
 #map { display:block; cursor:grab; touch-action:none; } #map:active { cursor:grabbing; }
@@ -48,12 +65,19 @@ main { flex:1; position:relative; min-width:0; }
 #shareStatus { color:var(--muted); }
 #goto { position:absolute; right:10px; top:10px; display:flex; gap:6px; background:#000a; padding:6px; border-radius:8px; }
 #goto input { width:70px; margin:0; } #goto button { flex:none; }
+#goto { flex-wrap:wrap; max-width:calc(100% - 80px); }
+#gotoError:not(:empty) { flex-basis:100%; color:#ffb4a9; font-size:12px; }
+#scale { position:absolute; left:10px; bottom:54px; padding:4px 8px; background:#000a; border-radius:6px; font-size:12px; font-variant-numeric:tabular-nums; }
+#scaleBar { height:6px; border:solid #fff; border-width:0 1px 2px; }
+#measureInfo, #chunkHint { margin-top:6px; }
+#measure[aria-pressed=true] { background:var(--accent); color:#06140d; }
+#countResults { font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 .iconBtn { flex:none; width:36px; height:36px; padding:0; font-size:20px; line-height:1; display:grid; place-items:center; }
 #openSide, #closeSide, #scrim { display:none; }
 #zoomBtns { position:absolute; right:10px; top:62px; display:flex; flex-direction:column; gap:6px; }
 #zoomBtns button { background:#000a; color:var(--text); border:1px solid var(--line); }
 #zoomBtns #pinBtn { font-size:17px; } #zoomBtns #pinBtn[aria-pressed=true] { background:#ff5c8a; border-color:#fff; }
-#map.placing { cursor:crosshair; }
+#map.placing, #map.measuring { cursor:crosshair; }
 #pinTip { position:absolute; left:50%; top:10px; transform:translateX(-50%); background:#000c; padding:6px 10px; border-radius:6px; font-size:13px; max-width:calc(100% - 20px); }
 #pick { position:absolute; right:10px; bottom:10px; background:#000c; padding:8px 12px; border-radius:8px; }
 #pick code { user-select:all; }

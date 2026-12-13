@@ -86,13 +86,16 @@ function handle(m: any) {
     case 'structures': {
       const out = ex.mc_malloc(MAX * 8);
       const result: Record<number, number[]> = {};
+      const unavailable: number[] = [], truncated: number[] = [];
       for (const t of m.types as number[]) {
         if (t === 100) { result[t] = strongholdsNear(out, m.x0, m.z0, m.x1, m.z1); continue; }
         const n = ex.mc_structures(t, m.x0, m.z0, m.x1, m.z1, out, MAX);
+        if (n < 0) unavailable.push(t);
+        if (n === MAX) truncated.push(t);
         result[t] = n > 0 ? readPairs(out, n) : [];
       }
       ex.mc_free(out);
-      self.postMessage({ op: 'structures', gen: m.gen, key: m.key, result });
+      self.postMessage({ op: 'structures', gen: m.gen, key: m.key, result, unavailable, truncated });
       break;
     }
     case 'biomeAt': {

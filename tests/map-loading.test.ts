@@ -31,7 +31,7 @@ function createMap() {
     parentElement: { clientWidth: 256, clientHeight: 256 },
     getContext: () => ctx,
     addEventListener: () => {},
-    classList: { toggle: () => {} },
+    classList: { toggle: () => {}, remove: () => {} },
     style: {},
     width: 0,
     height: 0,
@@ -106,5 +106,20 @@ describe('map generator startup', () => {
     tiles.receive({ op: 'ready', gen: 2, spawn: null });
     frame();
     expect(ops(tiles).filter((message) => message.op === 'tile').length).toBeGreaterThan(0);
+  });
+
+  it('preserves navigation while generator bytes are loading', async () => {
+    const request = deferred<Response>();
+    vi.stubGlobal('fetch', vi.fn(() => request.promise));
+    const map = createMap();
+    const [tiles] = FakeWorker.instances;
+    const view = { cx: 300, cz: -400, zoom: 0.5 };
+    map.setWorld(29, 1, 0, false, 0, null, false, view);
+    expect(map.getView()).toEqual(view);
+    map.goTo(450, -300, 1);
+    request.resolve(new Response(new Uint8Array([0])));
+    await flush();
+    tiles.receive({ op: 'ready', gen: 1, spawn: { x: 100, z: 200 } });
+    expect(map.getView()).toEqual({ cx: 450, cz: -300, zoom: 1 });
   });
 });
