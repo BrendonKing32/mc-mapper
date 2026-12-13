@@ -54,6 +54,16 @@
       <div class="row portalShow"><button type="button" id="showOw" class="alt">Show Overworld</button><button type="button" id="showNe" class="alt">Show Nether</button></div>
       <p class="hint">Build the portal there for a clean link: the game connects to any existing portal within 128 blocks in the Overworld or 16 in the Nether.</p>
     </details>
+    <details><summary>Compare editions</summary>
+      <p class="hint">Compare one structure in a square extending 1,600 blocks from the current map center, using the generated seed. Results are snapshots, not matched pairs.</p>
+      <label>Structure <select id="compareStructure"></select></label>
+      <div class="row"><label>Java version <select id="compareJava"></select></label><label>Bedrock version <select id="compareBedrock"></select></label></div>
+      <p class="note">Bedrock results may be approximate. Verify coordinates in-game before relying on them.</p>
+      <label class="check"><input type="checkbox" id="compareAck" /> I understand some Bedrock results are approximate.</label>
+      <button type="button" id="compareRun">Compare at map center</button>
+      <p id="compareStatus" class="note" role="status" aria-live="polite"></p>
+      <div id="compareResults" hidden></div>
+    </details>
     <details open><summary>Structures</summary>
       <label class="check"><input type="checkbox" id="hideVisited" /> Hide visited</label>
       <div class="filterGroup"><h4>Overworld</h4><div id="structsOverworld"></div></div>

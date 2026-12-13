@@ -3,9 +3,10 @@ import { createChangelogSeen } from './changelog';
 import { CHANGELOG } from './data/changelog';
 import { StorageError, createSeedStore, structureKey, type Pin, type SavedSeed } from './storage';
 import { BIOMES } from './data/biomes';
-import { isStructureAvailable, STRUCTURES } from './data/structures';
+import { isStructureAvailable, structureConfidence, STRUCTURES } from './data/structures';
 import { currentVersionLabel, LATEST_GENERATOR, versionsFor, type Edition } from './data/versions';
 import { MapView } from './map/map';
+import { compareStructures, COMPARISON_RADIUS } from './map/compare';
 import { readSharedMapState, writeSharedMapState } from './map/share';
 import { parseCoord, toNether, toOverworld } from './portal';
 import { parseSeed, seedParts } from './seed';
@@ -370,12 +371,100 @@ function updateStructureFilters(mc: number) {
     const available = isStructureAvailable(s, mc);
     input.disabled = !available;
     input.checked = available && structOn.has(s.type);
-    row.querySelector('span')!.textContent = `${s.icon} ${s.name}`;
-    row.title = available ? '' : `${s.name} is unavailable in the selected generator version.`;
+    const confidence = structureConfidence(s, generated?.edition ?? edIn.value as Edition,
+      !!versionsFor(generated?.edition ?? edIn.value as Edition).find((v) => v.label === (generated?.version ?? verIn.value))?.approximate);
+    const name = row.querySelector('span')!;
+    name.textContent = `${s.icon} ${s.name}`;
+    const detail = document.createElement('small');
+    detail.className = 'confidence';
+    detail.textContent = confidence.level;
+    name.append(detail);
+    row.title = available ? confidence.detail : `${s.name} is unavailable in the selected generator version. ${confidence.detail}`;
   }
   map.setStructures(availableStructureTypes());
 }
 updateStructureFilters(structureMc);
+
+// --- side-by-side structure comparison ---
+const compareStructure = $<HTMLSelectElement>('compareStructure');
+const compareJava = $<HTMLSelectElement>('compareJava');
+const compareBedrock = $<HTMLSelectElement>('compareBedrock');
+compareStructure.innerHTML = STRUCTURES.map((s) => `<option value="${s.type}">${s.icon} ${s.name}</option>`).join('');
+for (const [select, edition] of [[compareJava, 'java'], [compareBedrock, 'bedrock']] as const)
+  select.innerHTML = versionsFor(edition).map((v) => `<option value="${v.label}">${v.label}</option>`).join('');
+let compareGeneration = 0;
+let cancelComparison: (() => void)[] = [];
+$('compareRun').onclick = async () => {
+  if (!generated) { $('compareStatus').textContent = 'Generate a map first.'; return; }
+  if (!$<HTMLInputElement>('compareAck').checked) {
+    $('compareStatus').textContent = 'Acknowledge the Bedrock accuracy warning before comparing.';
+    $<HTMLInputElement>('compareAck').focus();
+    return;
+  }
+  const generation = ++compareGeneration;
+  cancelComparison.forEach((cancel) => cancel());
+  cancelComparison = [];
+  $('compareResults').hidden = true;
+  $('compareStatus').textContent = 'Comparing…';
+  const structure = STRUCTURES.find((s) => s.type === Number(compareStructure.value))!;
+  const center = map.center();
+  const snapshot = { ...generated };
+  const world = { ...seedParts(parseSeed(snapshot.seed)), large: snapshot.large, dim: structure.dim ?? 0,
+    type: structure.type, x: center.x, z: center.z };
+  const selections = [
+    { edition: 'java' as const, version: versionsFor('java').find((v) => v.label === compareJava.value)! },
+    { edition: 'bedrock' as const, version: versionsFor('bedrock').find((v) => v.label === compareBedrock.value)! },
+  ];
+  try {
+    const results = await Promise.all(selections.map(({ edition, version }) => {
+      if (!isStructureAvailable(structure, version.mc)) return Promise.resolve(null);
+      const request = compareStructures({ ...world, edition, mc: version.mc });
+      cancelComparison.push(request.cancel);
+      return request.result;
+    }));
+    if (generation !== compareGeneration) return;
+    cancelComparison = [];
+    const container = $('compareResults');
+    container.replaceChildren();
+    const description = document.createElement('p');
+    description.className = 'hint';
+    description.textContent = `${structure.name} · ${dimNameOf(structure.dim)} · seed ${snapshot.seed} · center X ${center.x}, Z ${center.z} · ±${COMPARISON_RADIUS} blocks${snapshot.large ? ' · large biomes' : ''}.`;
+    const columns = document.createElement('div');
+    columns.className = 'compareColumns';
+    for (const [index, { edition, version }] of selections.entries()) {
+      const section = document.createElement('section');
+      const heading = document.createElement('h4');
+      heading.textContent = `${edition === 'java' ? 'Java' : 'Bedrock'} ${version.label}`;
+      const detail = document.createElement('p');
+      detail.className = 'confidence';
+      const confidence = structureConfidence(structure, edition, !!version.approximate);
+      detail.textContent = `${confidence.level}: ${confidence.detail}`;
+      section.append(heading, detail);
+      const result = results[index];
+      if (!result) {
+        section.append(Object.assign(document.createElement('p'), { textContent: 'Unavailable in this generator.' }));
+      } else if (!result.points.length) {
+        section.append(Object.assign(document.createElement('p'), { textContent: 'No results in this area.' }));
+      } else {
+        const list = document.createElement('ul');
+        for (let i = 0; i < Math.min(result.points.length, 200); i += 2)
+          list.append(Object.assign(document.createElement('li'), { textContent: `X ${result.points[i]}, Z ${result.points[i + 1]}` }));
+        section.append(list);
+        if (result.points.length > 200 || result.truncated)
+          section.append(Object.assign(document.createElement('p'), { className: 'note', textContent: 'Results truncated; only the first 100 are shown.' }));
+      }
+      columns.append(section);
+    }
+    container.append(description, columns);
+    container.hidden = false;
+    $('compareStatus').textContent = '';
+  } catch (error) {
+    if (generation !== compareGeneration) return;
+    cancelComparison.forEach((cancel) => cancel());
+    cancelComparison = [];
+    $('compareStatus').textContent = `Comparison failed: ${error instanceof Error ? error.message : String(error)}`;
+  }
+};
 
 const biomeOn = initialShare.biomes ?? new Set<number>();
 const biomeEl = $('biomes');
@@ -476,6 +565,13 @@ function renderPick(saved = activeSeed()) {
   if (!f) return;
   const def = STRUCTURES.find((s) => s.type === f.type)!;
   el.innerHTML = `<b>${def.icon} ${def.name}</b><br>X ${f.x}, Z ${f.z}<br><code>/tp @s ${f.x} ~ ${f.z}</code>`;
+  if (generated) {
+    const confidence = structureConfidence(def, generated.edition, !!versionsFor(generated.edition).find((v) => v.label === generated!.version)?.approximate);
+    const detail = document.createElement('p');
+    detail.className = 'hint';
+    detail.textContent = `${confidence.level}: ${confidence.detail}`;
+    el.append(detail);
+  }
   if (generated?.edition === 'bedrock')
     el.insertAdjacentHTML('beforeend', '<p class="note">Some Bedrock results remain approximate. Verify in-game before relying on these coordinates.</p>');
   if (def.dim !== 1) el.append(portalPick(structureKey(f.type, f.x, f.z), f, def.dim === -1 ? 'nether' : 'overworld'));

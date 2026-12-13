@@ -6,6 +6,15 @@ export type ChangelogEntry = { id: string; date: string; title: string; items: s
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-12-bedrock-confidence',
+    date: '2026-12-12',
+    title: 'Structure confidence and edition comparison',
+    items: [
+      'Structure filters and marker details explain the evidence and limitations behind each prediction.',
+      'Compare Java and Bedrock structure coordinates side by side around the map center, with separately selected versions.',
+    ],
+  },
+  {
     id: '2026-11-09-generator-26-1-2',
     date: '2026-11-09',
     title: 'Updated biome generator',

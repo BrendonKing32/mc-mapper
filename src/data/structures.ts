@@ -33,3 +33,20 @@ export const STRUCTURES: StructureDef[] = [
 ];
 
 export const isStructureAvailable = (structure: StructureDef, mc: number) => mc >= (structure.minMc ?? 0);
+
+export function structureConfidence(structure: StructureDef, edition: 'java' | 'bedrock', approximateVersion = false) {
+  const versionNote = approximateVersion ? ' This release uses an older generator; newer changes are not represented.' : '';
+  if (edition === 'java')
+    return { level: 'Modelled', detail: 'Java generator prediction; not a guarantee of in-game placement.' + versionNote };
+  if (structure.bedrockApprox)
+    return { level: 'Approximate', detail: 'Java positions are used because Bedrock placement data is unavailable.' + versionNote };
+  if (structure.key === 'fortress' || structure.key === 'bastion')
+    return { level: 'Inferred', detail: 'Bedrock placement is modelled, but the fortress/bastion selection is inferred and unverified in-game.' + versionNote };
+  if (structure.key === 'end_city' || structure.key === 'ruined_portal_n')
+    return { level: 'Approximate', detail: 'Bedrock placement is modelled using approximate dimension generation.' + versionNote };
+  if (structure.key === 'village')
+    return { level: 'Tested example', detail: 'Bedrock placement matches an in-game village fixture; other seeds and versions are not guaranteed.' + versionNote };
+  if (structure.key === 'trail_ruins' || structure.key === 'trial_chambers')
+    return { level: 'Modelled', detail: 'Java placement is used for this Bedrock structure; in-game results are not guaranteed.' + versionNote };
+  return { level: 'Modelled', detail: 'Bedrock placement and biome checks are modelled; in-game results are not guaranteed.' + versionNote };
+}

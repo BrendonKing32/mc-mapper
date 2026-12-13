@@ -10,6 +10,7 @@ Minecraft seed mapper for Cloudflare Workers (static assets). Enter a seed, get 
 - **What's new**: the sidebar's **What's new** button lists recent changes from `src/data/changelog.ts`, with a dot when there's something you haven't seen (remembered in `localStorage`). First-time visitors start caught up. When shipping something users will notice, add an entry at the top of that file with a new, unique `id`.
 - **Seed input**: numbers (64-bit signed, both editions) or text (hashed with Java `String.hashCode`, like the game).
 - **Share links**: the address updates with the current map center, zoom, structure and biome filters, and large-biome setting. Use **Copy link** to share the view; opening it restores those settings.
+- **Compare editions**: compare one structure's Java and Bedrock predictions side by side for the generated seed, chosen versions, and a square extending 1,600 blocks from the map center. This is a snapshot, not a pairing of structures; select versions explicitly and rerun after moving. The structure's dimension is used regardless of the current map dimension.
 
 ## Develop
 ```
@@ -39,3 +40,4 @@ cubiomes only implements **Java** generation; `wasm/wrapper.c` adds Bedrock on t
 The version selectors include Java 26.3 and Bedrock 26.52, but these use the Java 26.1.2 generator as an explicit approximation. Generation changes from 26.2 onward, including sulfur caves, Dappled Forest and Abandoned Camps, are not implemented. Bedrock's separate approximations listed above still apply. The old Java `1.21 (Winter Drop)` label in saved seeds and links maps to `1.21.4`; the legacy Bedrock `1.21+` option keeps its original 1.21.4-era generator.
 
 Bedrock generation requires acknowledging that some results remain approximate. The map and selected structure details keep this warning visible, and structures unavailable in the selected generator version are disabled in the filters.
+Structure confidence descriptions identify the evidence or limitations, not a probability: only a village fixture has been checked in-game; modelled results are not guaranteed. Comparison also requires acknowledging the Bedrock warning, and both editions' results should be verified in-game.

@@ -28,6 +28,11 @@ ul.list { list-style:none; margin:0; padding:0; }
 body[data-edition=bedrock] .opt[data-approx]::after { content:'≈ approx.'; color:#e0b050; font-size:11px; }
 .filterGroup h4 { margin:8px 0 3px; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:600; }
 .filterGroup:first-of-type h4 { margin-top:0; }
+.confidence { display:block; font-size:11px; color:var(--muted); line-height:1.35; }
+.compareColumns { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+.compareColumns section { min-width:0; }
+.compareColumns h4 { margin:6px 0; }
+.compareColumns ul { margin:4px 0; padding-left:18px; max-height:220px; overflow:auto; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 #biomes { max-height:300px; overflow-y:auto; margin-top:6px; }
 main { flex:1; position:relative; min-width:0; }
 #map { display:block; cursor:grab; touch-action:none; } #map:active { cursor:grabbing; }
