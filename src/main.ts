@@ -2,11 +2,12 @@ import './style.css';
 import { createChangelogSeen } from './changelog';
 import { CHANGELOG } from './data/changelog';
 import { StorageError, createSeedStore, structureKey, type Pin, type SavedSeed } from './storage';
-import { BIOMES } from './data/biomes';
+import { BIOMES, biomeName } from './data/biomes';
 import { isStructureAvailable, STRUCTURES } from './data/structures';
 import { currentVersionLabel, LATEST_GENERATOR, versionsFor, type Edition } from './data/versions';
 import { MapView } from './map/map';
 import { readSharedMapState, writeSharedMapState } from './map/share';
+import { distance, parseMapCoordinate } from './map/utilities';
 import { parseCoord, toNether, toOverworld } from './portal';
 import { parseSeed, seedParts } from './seed';
 
@@ -231,6 +232,7 @@ function showPinTip(msg: string, ms = 0) {
 function setPinMode(on: boolean) {
   if (on && !activeSeed()) { showPinTip('Save this seed to drop pins.', 3000); on = false; }
   else showPinTip(on ? 'Tap the map to drop a pin · Esc to cancel' : '');
+  if (on) map.setMeasureMode(false);
   pinMode = on;
   pinBtn.setAttribute('aria-pressed', String(on));
   map.setPinMode(on);
@@ -421,7 +423,7 @@ function setSideOpen(open: boolean) {
 openBtn.onclick = () => setSideOpen(true);
 $('closeSide').onclick = () => setSideOpen(false);
 $('scrim').onclick = () => setSideOpen(false);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setSideOpen(false); if (pinMode) setPinMode(false); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setSideOpen(false); if (pinMode) setPinMode(false); map.setMeasureMode(false); } });
 
 // --- what's new ---
 const changelog = createChangelogSeen(CHANGELOG, seeds.list().length > 0);
@@ -537,13 +539,56 @@ function portalPick(key: string, f: { x: number; z: number }, from: 'overworld' 
 }
 $('goto').onsubmit = (e) => {
   e.preventDefault();
-  const x = parseInt($<HTMLInputElement>('gx').value), z = parseInt($<HTMLInputElement>('gz').value);
-  if (!isNaN(x) && !isNaN(z)) map.goTo(x, z);
+  const x = parseMapCoordinate($<HTMLInputElement>('gx').value), z = parseMapCoordinate($<HTMLInputElement>('gz').value);
+  if (x === null || z === null) {
+    $('gotoError').textContent = 'Enter X and Z within ±30,000,000.';
+    return;
+  }
+  $('gotoError').textContent = '';
+  map.goTo(x, z);
 };
 $('spawn').onclick = () => map.goToSpawn();
 $('zoomIn').onclick = () => map.zoomBy(2);
 $('zoomOut').onclick = () => map.zoomBy(0.5);
 map.onViewChange = updateShareUrl;
+
+// --- map utilities ---
+const chunkBorders = $<HTMLInputElement>('chunkBorders'), gridOverlay = $<HTMLInputElement>('gridOverlay');
+chunkBorders.onchange = gridOverlay.onchange = () => {
+  map.setOverlays(chunkBorders.checked, gridOverlay.checked);
+};
+map.onScale = (blocks, pixels, chunksVisible) => {
+  $('scaleLabel').textContent = `${blocks.toLocaleString()} blocks`;
+  $('scaleBar').style.width = `${pixels}px`;
+  $('chunkHint').hidden = !chunkBorders.checked || chunksVisible;
+};
+const measureBtn = $<HTMLButtonElement>('measure');
+measureBtn.onclick = () => {
+  const on = measureBtn.getAttribute('aria-pressed') !== 'true';
+  if (on) { setPinMode(false); setSideOpen(false); }
+  map.setMeasureMode(on);
+};
+$('clearMeasure').onclick = () => map.clearMeasurement();
+map.onMeasure = (points, measuring) => {
+  measureBtn.setAttribute('aria-pressed', String(measuring));
+  measureBtn.textContent = measuring ? 'Cancel measuring' : 'Measure distance';
+  const [a, b] = points;
+  $('measureInfo').textContent = b
+    ? `X ${a.x}, Z ${a.z} to X ${b.x}, Z ${b.z}: ${distance(a, b).toLocaleString(undefined, { maximumFractionDigits: 2 })} blocks horizontally.`
+    : measuring ? (a ? `Start: X ${a.x}, Z ${a.z}. Select an end point.` : 'Select the first point on the map.')
+      : 'Measure horizontal distance by selecting two map points.';
+  showPinTip(measuring ? (a ? 'Select the end point · Esc to cancel' : 'Select the first point · Esc to cancel')
+    : b ? $('measureInfo').textContent! : '');
+};
+const counts = $<HTMLDetailsElement>('counts');
+counts.ontoggle = () => map.setStatsEnabled(counts.open);
+map.onStats = (biomes, missing, structures, state) => {
+  const biomeList = [...biomes].sort((a, b) => b[1] - a[1]).map(([id, n]) => `${biomeName(id)}: ${n}`).join(' · ');
+  const structureList = [...structures].sort((a, b) => b[1] - a[1]).map(([type, n]) => `${STRUCTURES.find((s) => s.type === type)?.name ?? `Type ${type}`}: ${n}`).join(' · ');
+  const biomeText = biomeList || 'No loaded samples';
+  const structureText = state === 'loading' ? 'Loading…' : state === 'unavailable' ? 'Unavailable; generate a world or zoom in.' : structureList || 'None';
+  $('countResults').textContent = `Biome samples${missing ? ` (${missing} samples still loading)` : ''}: ${biomeText}. Structures: ${structureText}.`;
+};
 
 function updateShareUrl() {
   if (!generated) return;
