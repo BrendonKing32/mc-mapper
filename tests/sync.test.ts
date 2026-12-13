@@ -74,6 +74,42 @@ describe('sync transport', () => {
     expect(JSON.parse(memory.getItem('mc-mapper:sync-base:123')!).pending.acknowledged).toBe(true);
   });
 
+  it('does not apply an earlier recovery choice if a later conflict is cancelled', async () => {
+    const memory = new MemoryStorage(), store = createSeedStore(memory);
+    const initial = [seed('a'), seed('c')];
+    memory.setItem('mc-mapper:sync-base:123', JSON.stringify(initial));
+    memory.setItem(KEY, JSON.stringify([...initial, seed('x')]));
+    let remote = [seed('a'), seed('c', 'cloud first')], revision = 1, first = true;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json({ revision, seeds: remote });
+      remote = JSON.parse(String(init.body)).seeds;
+      revision++;
+      const response = json({ revision, seeds: remote });
+      if (first) {
+        first = false;
+        store.rename('a', 'local a');
+        store.rename('c', 'local c');
+        remote = remote.map((item) => item.id === 'a' ? seed('a', 'cloud later') : item);
+        revision++;
+      }
+      return response;
+    }));
+    await expect(syncSeeds(user, store, memory, chooseLocal)).rejects.toThrow('Local seeds changed');
+    const localBefore = memory.getItem(KEY);
+    const journalBefore = memory.getItem('mc-mapper:sync-base:123');
+    const cloudBefore = JSON.stringify(remote);
+    const resolve = vi.fn(async ({ id }: { id: string }) => id === 'c' ? 'cloud' as const : null);
+    await expect(syncSeeds(user, store, memory, resolve)).rejects.toThrow('cancelled');
+    expect(resolve.mock.calls.map(([conflict]) => conflict.id)).toEqual(['c', 'a']);
+    expect(memory.getItem(KEY)).toBe(localBefore);
+    expect(memory.getItem('mc-mapper:sync-base:123')).toBe(journalBefore);
+    expect(JSON.stringify(remote)).toBe(cloudBefore);
+
+    await syncSeeds(user, store, memory, async ({ id }) => id === 'c' ? 'cloud' : 'local');
+    expect(store.list()).toEqual([seed('a', 'local a'), seed('c', 'cloud first'), seed('x')]);
+    expect(remote).toEqual(store.list());
+  });
+
   it('preserves a deletion during first upload without deleting remote-only seeds on retry', async () => {
     const memory = new MemoryStorage(), store = createSeedStore(memory);
     memory.setItem(KEY, JSON.stringify([seed('a')]));

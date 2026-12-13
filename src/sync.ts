@@ -175,41 +175,32 @@ export async function syncSeeds(
   let local = store.syncSnapshot();
   const headers = { 'X-Sync-User': user.id };
   const remote = parseSnapshot(await responseJson(await fetch('/api/seeds', { cache: 'no-store', headers })));
+  let mergeBase = state.base;
+  let mergeLocal = local;
+  const recovering = state.pending !== null;
   if (state.pending) {
     const pending = state.pending;
     const confirmed = pending.acknowledged || (remote.revision === pending.revision + 1
       && canonicalJson(remote.seeds) === canonicalJson(pending.target));
     if (confirmed) {
-      const reconciled = await mergeSeeds(pending.local, local, pending.target, resolve);
-      flushLocal();
-      if (canonicalJson(store.syncSnapshot()) !== canonicalJson(local)) {
-        throw new SyncError('Local seeds changed during sync. Please sync again.');
-      }
-      store.replaceForSync(reconciled);
-      state.base = pending.target;
-      state.pending = null;
-      saveState();
-      local = reconciled;
-    } else if (remote.revision === pending.revision && canonicalJson(remote.seeds) === canonicalJson(pending.remote)) {
-      state.pending = null;
-      saveState();
-    } else {
-      const reconciled = await recoverUncertainUpload(pending, local, remote.seeds, resolve);
-      flushLocal();
-      if (canonicalJson(store.syncSnapshot()) !== canonicalJson(local)) {
-        throw new SyncError('Local seeds changed during sync. Please sync again.');
-      }
-      store.replaceForSync(reconciled);
-      state.base = remote.seeds;
-      state.pending = null;
-      saveState();
-      local = reconciled;
+      mergeLocal = await mergeSeeds(pending.local, local, pending.target, resolve);
+      mergeBase = pending.target;
+    } else if (remote.revision !== pending.revision || canonicalJson(remote.seeds) !== canonicalJson(pending.remote)) {
+      mergeLocal = await recoverUncertainUpload(pending, local, remote.seeds, resolve);
+      mergeBase = remote.seeds;
     }
   }
-  const merged = await mergeSeeds(state.base, local, remote.seeds, resolve);
+  const merged = await mergeSeeds(mergeBase, mergeLocal, remote.seeds, resolve);
   flushLocal();
   if (canonicalJson(store.syncSnapshot()) !== canonicalJson(local)) {
     throw new SyncError('Local seeds changed during sync. Please sync again.');
+  }
+  if (recovering) {
+    store.replaceForSync(merged);
+    state.base = remote.seeds;
+    state.pending = null;
+    saveState();
+    local = merged;
   }
   if (JSON.stringify(merged) !== JSON.stringify(remote.seeds)) {
     state.pending = { revision: remote.revision, local, remote: remote.seeds, target: merged, acknowledged: false };
