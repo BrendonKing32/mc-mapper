@@ -15,6 +15,33 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
   },
   {
+    id: '2026-12-12-waypoint-routes',
+    date: '2026-12-12',
+    title: 'Waypoint routes',
+    items: [
+      'Color your pins and copy their coordinates from the sidebar.',
+      'Create routes from pins in the same dimension, reorder stops, and see the selected route on the map. Routes are saved and included in exports.',
+    ],
+  },
+  {
+    id: '2026-12-12-dimension-views',
+    date: '2026-12-12',
+    title: 'Dimension navigation',
+    items: [
+      'The map remembers its center and zoom separately in the Overworld, Nether and End while the page is open.',
+      'Pin and portal jumps still take you directly to their destination.',
+    ],
+  },
+  {
+    id: '2026-12-12-searchable-filters',
+    date: '2026-12-12',
+    title: 'Searchable filters and favorites',
+    items: [
+      'Search structure and biome filters, use selection shortcuts, and star favorites for quick access.',
+      'Favorites stay in this browser; shared links continue to include the active filters.',
+    ],
+  },
+  {
     id: '2026-12-12-seed-browser',
     date: '2026-12-12',
     title: 'Compare saved seeds',
