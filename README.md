@@ -12,6 +12,7 @@ Minecraft seed mapper for Cloudflare Workers (static assets). Enter a seed, get 
 - **Seed input**: numbers (64-bit signed, both editions) or text (hashed with Java `String.hashCode`, like the game).
 - **Share links**: the address updates with the current map center, zoom, structure and biome filters, and large-biome setting. Use **Copy link** to share the view; opening it restores those settings.
 - **Compare editions**: compare one structure's Java and Bedrock predictions side by side for the generated seed, chosen versions, and a square extending 1,600 blocks from the map center. This is a snapshot, not a pairing of structures; select versions explicitly and rerun after moving. The structure's dimension is used regardless of the current map dimension.
+- **Filters**: search structure and biome names, use the selection shortcuts, and star items to find them with **Favorites only**. Shortcuts affect the full list, not just search results; All available excludes structures unavailable in the generated version. Favorites are stored in this browser only and are not included in share links or seed exports. Clearing biomes removes highlighting.
 
 ## Develop
 ```

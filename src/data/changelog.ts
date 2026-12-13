@@ -15,6 +15,15 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
   },
   {
+    id: '2026-12-12-searchable-filters',
+    date: '2026-12-12',
+    title: 'Searchable filters and favorites',
+    items: [
+      'Search structure and biome filters, use selection shortcuts, and star favorites for quick access.',
+      'Favorites stay in this browser; shared links continue to include the active filters.',
+    ],
+  },
+  {
     id: '2026-12-12-seed-browser',
     date: '2026-12-12',
     title: 'Compare saved seeds',
