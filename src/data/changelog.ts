@@ -6,6 +6,15 @@ export type ChangelogEntry = { id: string; date: string; title: string; items: s
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-12-waypoint-routes',
+    date: '2026-12-12',
+    title: 'Waypoint routes',
+    items: [
+      'Color your pins and copy their coordinates from the sidebar.',
+      'Create routes from pins in the same dimension, reorder stops, and see the selected route on the map. Routes are saved and included in exports.',
+    ],
+  },
+  {
     id: '2026-12-12-dimension-views',
     date: '2026-12-12',
     title: 'Dimension navigation',
