@@ -37,8 +37,7 @@ export class MapView {
   private structKey = '';
   private structTimer = 0;
   private spawn: { x: number; z: number } | null = null;
-  private startAt: { x: number; z: number } | null = null; // where to look once ready, instead of spawn
-  private startView: View | null = null;
+  private pendingSpawn = false;
   private ready = false; // true once the generator has initialized (spawn itself may be null, e.g. in the Nether)
   private raf = 0;
   private selected: Found | null = null;
@@ -66,8 +65,9 @@ export class MapView {
 
   setWorld(mc: number, lo: number, hi: number, large = false, dim = 0, at: { x: number; z: number } | null = null, bedrock = false, view: View | null = null) {
     this.gen++;
-    this.startAt = view ? null : at;
-    this.startView = view;
+    this.pendingSpawn = !view && !at;
+    const initial = view ?? (at ? { cx: at.x, cz: at.z, zoom: 1 / 4 } : { cx: 0, cz: 0, zoom: 1 / 4 });
+    this.cx = initial.cx; this.cz = initial.cz; this.zoom = initial.zoom;
     this.tiles.clear();
     this.pending.clear();
     this.found = [];
@@ -80,7 +80,7 @@ export class MapView {
     this.worker.postMessage({ op: 'init', gen: this.gen, mc, lo, hi, large, dim, bedrock });
     this.structWorker.postMessage({ op: 'init', gen: this.gen, mc, lo, hi, large, dim, bedrock, quiet: true });
     this.onStatus('Generating…');
-    this.cx = 0; this.cz = 0;
+    this.schedule();
   }
 
   setBiomeFilter(ids: Set<number>) {
@@ -146,13 +146,9 @@ export class MapView {
     } else if (m.op === 'ready') {
       this.spawn = m.spawn;
       this.ready = true;
-      const at = this.startAt ?? m.spawn;
-      if (this.startView) {
-        const view = this.startView;
-        this.startView = null;
-        this.setView(view);
-      } else if (at) this.goTo(at.x, at.z);
+      if (this.pendingSpawn && m.spawn) this.goTo(m.spawn.x, m.spawn.z);
       else { this.queueStructures(); this.schedule(); }
+      this.pendingSpawn = false;
       this.onStatus('');
     } else if (m.op === 'tile') {
       this.pending.delete(m.key);
@@ -335,6 +331,7 @@ export class MapView {
 
   private get view(): View { return { cx: this.cx, cz: this.cz, zoom: this.zoom }; }
   private setView(v: View) {
+    this.pendingSpawn = false;
     this.cx = v.cx; this.cz = v.cz; this.zoom = v.zoom;
     this.schedule(); this.queueStructures();
     this.onViewChange(this.view);
