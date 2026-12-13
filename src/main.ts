@@ -87,6 +87,9 @@ dimIn.onchange = () => updateDimStyling();
 const seeds = createSeedStore();
 const savedEl = $('saved');
 const savedMsg = $('savedMsg');
+const seedSearch = $<HTMLInputElement>('seedSearch');
+const seedSort = $<HTMLSelectElement>('seedSort');
+const compared = new Set<string>();
 function showSavedMsg(msg: string, isError = false) {
   savedMsg.textContent = msg;
   savedMsg.classList.toggle('error', isError);
@@ -104,10 +107,46 @@ function attempt(fn: () => void, refresh = true) {
 }
 function refreshSaved() {
   const list = seeds.list();
+  const ids = new Set(list.map((s) => s.id));
+  for (const id of compared) if (!ids.has(id)) compared.delete(id);
+  const query = seedSearch.value.trim().toLowerCase();
+  const visible = list.filter((s) => [s.name, s.seed, ...s.tags].some((value) => value.toLowerCase().includes(query)));
+  if (seedSort.value === 'name') visible.sort((a, b) => a.name.localeCompare(b.name));
+  if (seedSort.value === 'rating') visible.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
   savedEl.innerHTML = '';
   if (!list.length) savedEl.innerHTML = '<li class="empty">No saved seeds yet</li>';
-  for (const s of list) savedEl.append(savedRow(s));
+  else if (!visible.length) savedEl.innerHTML = '<li class="empty">No matching seeds</li>';
+  for (const s of visible) savedEl.append(savedRow(s));
+  renderComparison(list.filter((s) => compared.has(s.id)));
   refreshActive(list);
+}
+seedSearch.oninput = () => refreshSaved();
+seedSort.onchange = () => refreshSaved();
+
+function renderComparison(list: SavedSeed[]) {
+  const comparison = $('comparison');
+  const table = $<HTMLTableElement>('compareTable');
+  comparison.hidden = list.length === 0;
+  table.replaceChildren();
+  if (!list.length) return;
+  const rows: [string, (s: SavedSeed) => string][] = [
+    ['Name', (s) => s.name], ['Seed', (s) => s.seed], ['Edition', (s) => s.edition],
+    ['Version', (s) => s.version], ['Dimension', (s) => s.dimension],
+    ['My rating', (s) => s.rating === null ? 'Unrated' : `${s.rating}/5`],
+    ['Tags', (s) => s.tags.join(', ') || '—'], ['Notes', (s) => s.notes || '—'],
+    ['Pins', (s) => String(s.pins.length)], ['Visited', (s) => String(s.visited.length)],
+  ];
+  for (const [label, value] of rows) {
+    const row = table.insertRow();
+    const heading = document.createElement('th');
+    heading.scope = 'row';
+    heading.textContent = label;
+    row.append(heading);
+    for (const seed of list) {
+      const cell = row.insertCell();
+      cell.textContent = value(seed);
+    }
+  }
 }
 
 // --- notes + visited structures, kept on the saved seed matching the map ---
@@ -154,6 +193,7 @@ function saveNotes() {
   if (!s || s.notes === notesIn.value) return;
   // no list rebuild: this runs on blur, and replacing the rows would swallow the click that caused it
   attempt(() => seeds.setNotes(s.id, notesIn.value), false);
+  renderComparison(seeds.list().filter((seed) => compared.has(seed.id)));
   const row = savedEl.querySelector<HTMLElement>(`li[data-id="${s.id}"]`);
   if (row) row.title = notesIn.value;
 }
@@ -164,15 +204,38 @@ hideVisitedIn.onchange = () => refreshActive();
 function savedRow(s: SavedSeed) {
   const li = document.createElement('li');
   li.dataset.id = s.id;
-  li.innerHTML = `<div class="meta"><b></b><small></small></div><button title="Rename">✎</button><button title="Delete">✕</button>`;
+  li.classList.add('seedRow');
+  li.innerHTML = `<label class="compareCheck"><input type="checkbox" /> Compare</label><button type="button" class="meta"><b></b><small></small><small class="seedTags"></small></button><div class="seedActions"><button type="button" title="Edit tags">Tags</button><button type="button" title="Rename">✎</button><button type="button" title="Delete">✕</button></div><label class="seedRating">My rating <select aria-label="My rating"><option value="">Unrated</option><option value="1">1 / 5</option><option value="2">2 / 5</option><option value="3">3 / 5</option><option value="4">4 / 5</option><option value="5">5 / 5</option></select></label>`;
   li.querySelector('b')!.textContent = s.name;
+  li.querySelector('.meta')!.setAttribute('aria-label', `Open map for ${s.name}`);
   const dimLabel = s.dimension === 'nether' ? ' · Nether' : s.dimension === 'end' ? ' · End' : '';
   const visitedLabel = s.visited.length ? ` · ${s.visited.length} visited` : '';
   const pinsLabel = s.pins.length ? ` · ${s.pins.length} pin${s.pins.length === 1 ? '' : 's'}` : '';
   li.querySelector('small')!.textContent = `${s.seed} · ${s.edition} ${s.version}${dimLabel}${visitedLabel}${pinsLabel}`;
+  li.querySelector('.seedTags')!.textContent = s.tags.length ? `Tags: ${s.tags.join(', ')}` : '';
   if (s.notes) li.title = s.notes;
   li.onclick = () => { if (load(s)) setSideOpen(false); };
-  const [ren, del] = li.querySelectorAll('button');
+  const compare = li.querySelector<HTMLInputElement>('input')!;
+  compare.checked = compared.has(s.id);
+  compare.setAttribute('aria-label', `Compare ${s.name}`);
+  const compareLabel = li.querySelector('.compareCheck')!;
+  compareLabel.addEventListener('click', (e) => e.stopPropagation());
+  compare.onchange = () => {
+    if (compare.checked) compared.add(s.id); else compared.delete(s.id);
+    renderComparison(seeds.list().filter((seed) => compared.has(seed.id)));
+  };
+  const ratingLabel = li.querySelector('.seedRating')!;
+  ratingLabel.addEventListener('click', (e) => e.stopPropagation());
+  const rating = li.querySelector('select')!;
+  rating.setAttribute('aria-label', `My rating for ${s.name}`);
+  rating.value = s.rating === null ? '' : String(s.rating);
+  rating.onchange = () => attempt(() => seeds.setRating(s.id, rating.value ? Number(rating.value) : null));
+  const [tags, ren, del] = li.querySelectorAll<HTMLButtonElement>('.seedActions button');
+  tags.onclick = (e) => {
+    e.stopPropagation();
+    const value = prompt('Tags, separated by commas', s.tags.join(', '));
+    if (value !== null) attempt(() => seeds.setTags(s.id, value.split(',')));
+  };
   ren.onclick = (e) => {
     e.stopPropagation();
     const name = prompt('Rename seed', s.name);
@@ -213,7 +276,11 @@ importIn.onchange = async () => {
   const file = importIn.files?.[0];
   importIn.value = '';
   if (!file) return;
-  const text = await file.text();
+  let text: string;
+  try { text = await file.text(); } catch {
+    showSavedMsg('Could not read that file.', true);
+    return;
+  }
   let added = 0;
   attempt(() => { added = seeds.importJson(text); });
   if (!savedMsg.classList.contains('error')) showSavedMsg(added ? `Imported ${added} seed${added === 1 ? '' : 's'}.` : 'No new seeds in that file.');
