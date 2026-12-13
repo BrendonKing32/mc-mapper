@@ -42,6 +42,7 @@ export class MapView {
   private startAt: { x: number; z: number } | null = null; // where to look once ready, instead of spawn
   private startView: View | null = null;
   private ready = false; // true once the generator has initialized (spawn itself may be null, e.g. in the Nether)
+  private generationError: string | null = null;
   private raf = 0;
   private selected: Found | null = null;
   private visited = new Set<string>();
@@ -76,6 +77,7 @@ export class MapView {
     this.structKey = '';
     this.spawn = null;
     this.ready = false;
+    this.generationError = null;
     this.selected = null;
     this.onSelect(null);
     this.selectPin(null);
@@ -96,7 +98,10 @@ export class MapView {
       this.workersStarted = true;
     }).catch((error: unknown) => {
       if (this.wasmBytes === bytes) this.wasmBytes = null;
-      if (gen === this.gen) this.onStatus(`Generation failed: ${String(error)}`);
+      if (gen === this.gen) {
+        this.generationError = `Generation failed: ${String(error)}`;
+        this.onStatus(this.generationError);
+      }
     });
   }
 
@@ -159,7 +164,8 @@ export class MapView {
     if (m.gen !== this.gen) return;
     if (m.op === 'error') {
       console.error('worker:', m.message);
-      this.onStatus('Generation failed: ' + m.message);
+      this.generationError = 'Generation failed: ' + m.message;
+      this.onStatus(this.generationError);
     } else if (m.op === 'ready') {
       this.spawn = m.spawn;
       this.ready = true;
@@ -235,6 +241,11 @@ export class MapView {
     ctx.fillStyle = '#10141a';
     ctx.fillRect(0, 0, this.cssW, this.cssH);
     ctx.imageSmoothingEnabled = false;
+
+    if (!this.ready) {
+      this.drawOverlays(ctx);
+      return;
+    }
 
     const scale = this.pickScale();
     const span = TILE * scale;
@@ -345,7 +356,7 @@ export class MapView {
       this.structWorker.postMessage({ op: 'structures', gen: this.gen, key: this.structKey, types, x0: r[0], z0: r[1], x1: r[2], z1: r[3] });
     }, 150);
   }
-  private pendingStatus() { return 'Generating…'; }
+  private pendingStatus() { return this.generationError ?? 'Generating…'; }
 
   /** Zoom around the viewport centre (for the +/− buttons). */
   zoomBy(factor: number) { this.setView(zoomAt(this.view, { x: this.cssW / 2, y: this.cssH / 2 }, factor, this.cssW, this.cssH)); }
